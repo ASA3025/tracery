@@ -15,9 +15,9 @@ export const config = {
   },
   freeAiStencils: 3,
   legal: {
-    terms: env.EXPO_PUBLIC_TERMS_URL ?? 'https://tracery.app/terms',
-    privacy: env.EXPO_PUBLIC_PRIVACY_URL ?? 'https://tracery.app/privacy',
-    support: env.EXPO_PUBLIC_SUPPORT_EMAIL ?? 'hello@tracery.app',
+    terms: env.EXPO_PUBLIC_TERMS_URL ?? 'https://gettracery.com/terms',
+    privacy: env.EXPO_PUBLIC_PRIVACY_URL ?? 'https://gettracery.com/privacy',
+    support: env.EXPO_PUBLIC_SUPPORT_EMAIL ?? 'hello@gettracery.com',
   },
 } as const;
 

@@ -24,7 +24,7 @@ export const config = {
     /** Value RevenueCat sends in the Authorization header of webhooks. */
     webhookAuth: env.REVENUECAT_WEBHOOK_AUTH ?? '',
   },
-  apple: { bundleId: env.APPLE_BUNDLE_ID ?? 'app.tracery' },
+  apple: { bundleId: env.APPLE_BUNDLE_ID ?? 'com.gettracery.app' },
   google: { clientIds: (env.GOOGLE_CLIENT_IDS ?? '').split(',').filter(Boolean) },
   freeAiStencils: Number(env.FREE_AI_STENCILS ?? 3),
   /** Lets the app simulate purchases before RevenueCat exists. Never enable in production. */
