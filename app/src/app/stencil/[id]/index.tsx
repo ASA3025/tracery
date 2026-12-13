@@ -1,0 +1,97 @@
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
+import { Alert, StyleSheet, View } from 'react-native';
+
+import { BeforeAfter } from '@/components/StencilView';
+import { Button, Chip, IconButton, Pill, Screen, T, TopBar } from '@/components/ui';
+import { useDraft } from '@/lib/draft';
+import { unlockStencil } from '@/lib/stencils';
+import { aiStencilsLeft, isSubscribed, useStencil, useStore } from '@/lib/store';
+import type { StencilStyle } from '@/lib/types';
+
+export default function Preview() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const s = useStencil(id);
+  const account = useStore((st) => st.account);
+  const removeStencil = useStore((st) => st.removeStencil);
+  const [busy, setBusy] = useState(false);
+  if (!s) return <Redirect href="/(tabs)" />;
+
+  const subscribed = isSubscribed(account);
+
+  const tryStyle = (style: StencilStyle) => {
+    if (style === s.style) return;
+    useDraft.getState().set({
+      photoUri: s.sourceUri,
+      style,
+      weight: s.weight,
+      portrait: s.portrait,
+      subject: s.name.split(',')[0] ?? null,
+      category: s.category,
+      analyzed: true,
+    });
+    router.push('/generating');
+  };
+
+  const unlock = async () => {
+    if (!subscribed) return router.push({ pathname: '/paywall', params: { unlock: s.id } });
+    setBusy(true);
+    try {
+      await unlockStencil(s.id);
+    } catch (e) {
+      Alert.alert('Could not unlock', (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmDelete = () =>
+    Alert.alert('Delete this stencil?', 'It will be removed from this phone.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => { removeStencil(s.id); router.replace('/(tabs)'); } },
+    ]);
+
+  return (
+    <Screen
+      scroll
+      footer={
+        s.unlocked ? (
+          <View style={styles.actions}>
+            <Button variant="secondary" title="Touch up" onPress={() => router.push(`/stencil/${s.id}/touch-up`)} style={{ flex: 1 }} />
+            <Button title="Print & export" onPress={() => router.push(`/stencil/${s.id}/print`)} style={{ flex: 1.3 }} />
+          </View>
+        ) : (
+          <View style={styles.actions}>
+            <Button variant="secondary" title="Touch up" onPress={() => router.push({ pathname: '/paywall', params: { unlock: s.id } })} style={{ flex: 1 }} />
+            <Button title="Unlock clean file" loading={busy} onPress={unlock} style={{ flex: 1.3 }} />
+          </View>
+        )
+      }
+    >
+      <TopBar
+        title={s.unlocked ? s.name : 'Your preview'}
+        onBack={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
+        right={<IconButton name="trash" label="Delete stencil" onPress={confirmDelete} />}
+      />
+      <BeforeAfter photoUri={s.sourceUri} stencilUri={s.cleanUri ?? s.previewUri} height={400} />
+      <View style={styles.row}>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {(['outline', 'shaded'] as const).map((st) => (
+            <Chip key={st} label={st === 'outline' ? 'Outline' : 'Shaded'} on={s.style === st} onPress={() => tryStyle(st)} />
+          ))}
+        </View>
+        {!subscribed ? <Pill tone="muted">{aiStencilsLeft(account)} free left</Pill> : null}
+      </View>
+      {!s.unlocked ? (
+        <T.Body>Happy with the lines? Unlock the clean, full-resolution file to print at true size.</T.Body>
+      ) : (
+        <T.Body>Drag across the image to compare. Touch up any stray lines, then print at true size.</T.Body>
+      )}
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  actions: { flexDirection: 'row', gap: 10 },
+});

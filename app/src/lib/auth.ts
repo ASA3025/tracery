@@ -1,0 +1,86 @@
+/**
+ * Sign in. Every install starts with a guest account on the server (so the 3
+ * free AI stencils are tracked server-side). Apple/Google sign-in upgrades it
+ * and lets the library follow the artist across phones.
+ */
+import * as AppleAuthentication from 'expo-apple-authentication';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+
+import { api, setAuthToken } from './api';
+import { isDemoMode } from './config';
+import { configurePurchases } from './purchases';
+import { newId } from './stencils';
+import { useStore } from './store';
+import type { Account } from './types';
+
+const INSTALL_KEY = 'tracery.installId';
+
+async function installId(): Promise<string> {
+  if (Platform.OS === 'web') return 'web';
+  let id = await SecureStore.getItemAsync(INSTALL_KEY);
+  if (!id) {
+    id = newId() + newId();
+    await SecureStore.setItemAsync(INSTALL_KEY, id);
+  }
+  return id;
+}
+
+function apply(token: string | null, account: Partial<Account>, via: Account['signedInWith']) {
+  setAuthToken(token);
+  useStore.getState().updateAccount({ ...account, token, signedInWith: via });
+  if (account.userId) configurePurchases(account.userId);
+}
+
+/** Called on launch: restores the session or creates a guest account. */
+export async function bootstrapSession() {
+  const { account } = useStore.getState();
+  if (isDemoMode) {
+    if (!account.userId) apply(null, { userId: `demo-${await installId()}` }, account.signedInWith ?? 'guest');
+    return;
+  }
+  if (account.token) {
+    setAuthToken(account.token);
+    if (account.userId) configurePurchases(account.userId);
+    try {
+      const { account: fresh } = await api.me();
+      useStore.getState().updateAccount(fresh);
+      return;
+    } catch {
+      // token expired or server unreachable: fall through to guest only if we have no token
+      return;
+    }
+  }
+  try {
+    const { token, account: fresh } = await api.guest(await installId());
+    apply(token, fresh, 'guest');
+  } catch {
+    // Offline on first launch: the on-phone tracer still works; we retry next launch.
+  }
+}
+
+export const appleSignInAvailable = () =>
+  Platform.OS === 'ios' ? AppleAuthentication.isAvailableAsync() : Promise.resolve(false);
+
+export async function signInWithApple() {
+  const cred = await AppleAuthentication.signInAsync({
+    requestedScopes: [AppleAuthentication.AppleAuthenticationScope.FULL_NAME, AppleAuthentication.AppleAuthenticationScope.EMAIL],
+  });
+  const fullName = [cred.fullName?.givenName, cred.fullName?.familyName].filter(Boolean).join(' ') || null;
+  if (isDemoMode) {
+    apply(null, { artistName: fullName ?? useStore.getState().account.artistName }, 'apple');
+    return;
+  }
+  if (!cred.identityToken) throw new Error('Apple did not return a sign-in token');
+  const { token, account } = await api.apple(cred.identityToken, fullName, await installId());
+  apply(token, account, 'apple');
+}
+
+/**
+ * Google and email sign-in need a Google OAuth client id / email provider,
+ * which don't exist yet. Until then they continue as a guest on this phone.
+ */
+export async function continueAsGuest() {
+  await bootstrapSession();
+  useStore.getState().updateAccount({ signedInWith: 'guest' });
+}

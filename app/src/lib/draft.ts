@@ -1,0 +1,35 @@
+/** The stencil being set up (photo → style → generating). Not persisted. */
+import { create } from 'zustand';
+
+import type { Category, LineWeight, StencilStyle } from './types';
+
+type Draft = {
+  photoUri: string | null;
+  photoSize: { width: number; height: number } | null;
+  subject: string | null;
+  category: Category;
+  portrait: boolean;
+  /** true once the subject check finished (so auto Portrait mode doesn't flip later) */
+  analyzed: boolean;
+  style: StencilStyle;
+  weight: LineWeight;
+  set: (p: Partial<Omit<Draft, 'set' | 'reset'>>) => void;
+  reset: () => void;
+};
+
+const initial = {
+  photoUri: null,
+  photoSize: null,
+  subject: null,
+  category: 'Other' as Category,
+  portrait: false,
+  analyzed: false,
+  style: 'outline' as StencilStyle,
+  weight: 'Medium' as LineWeight,
+};
+
+export const useDraft = create<Draft>()((set) => ({
+  ...initial,
+  set: (p) => set(p),
+  reset: () => set(initial),
+}));
