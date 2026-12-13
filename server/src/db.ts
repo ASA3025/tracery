@@ -1,0 +1,139 @@
+/**
+ * SQLite via Node's built-in node:sqlite. One file, no extra service.
+ * Fine for launch on a single small server with a persistent volume;
+ * swap for Postgres when there are several server instances.
+ */
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+import { config } from './config.js';
+import type { PlanId } from './plans.js';
+
+export type User = {
+  id: string;
+  install_id: string | null;
+  apple_sub: string | null;
+  google_sub: string | null;
+  artist_name: string | null;
+  studio: string | null;
+  plan: PlanId | null;
+  credits_left: number;
+  credits_total: number;
+  free_left: number;
+  period_end: string | null;
+  created_at: string;
+};
+
+export type StencilRow = {
+  id: string;
+  user_id: string;
+  engine: 'ai' | 'tracer';
+  style: string;
+  weight: string;
+  portrait: number;
+  width: number;
+  height: number;
+  created_at: string;
+};
+
+let db: DatabaseSync | null = null;
+
+export function getDb(): DatabaseSync {
+  if (db) return db;
+  if (config.dbPath !== ':memory:') mkdirSync(dirname(config.dbPath), { recursive: true });
+  db = new DatabaseSync(config.dbPath);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      install_id TEXT UNIQUE,
+      apple_sub TEXT UNIQUE,
+      google_sub TEXT UNIQUE,
+      artist_name TEXT,
+      studio TEXT,
+      plan TEXT,
+      credits_left INTEGER NOT NULL DEFAULT 0,
+      credits_total INTEGER NOT NULL DEFAULT 0,
+      free_left INTEGER NOT NULL,
+      period_end TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS stencils (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      engine TEXT NOT NULL,
+      style TEXT NOT NULL,
+      weight TEXT NOT NULL,
+      portrait INTEGER NOT NULL,
+      width INTEGER NOT NULL,
+      height INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS stencils_user ON stencils(user_id);
+    CREATE TABLE IF NOT EXISTS topups (
+      transaction_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      received_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS webhook_events (
+      id TEXT PRIMARY KEY,
+      received_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+  return db;
+}
+
+/** For tests: start from an empty database. */
+export function resetDb() {
+  db?.close();
+  db = null;
+}
+
+export const newId = (prefix: string) =>
+  `${prefix}_${Date.now().toString(36)}${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+
+export const users = {
+  get: (id: string) => getDb().prepare('SELECT * FROM users WHERE id = ?').get(id) as User | undefined,
+  byInstall: (installId: string) => getDb().prepare('SELECT * FROM users WHERE install_id = ?').get(installId) as User | undefined,
+  byApple: (sub: string) => getDb().prepare('SELECT * FROM users WHERE apple_sub = ?').get(sub) as User | undefined,
+  byGoogle: (sub: string) => getDb().prepare('SELECT * FROM users WHERE google_sub = ?').get(sub) as User | undefined,
+  create(fields: Partial<User>): User {
+    const id = newId('usr');
+    getDb()
+      .prepare('INSERT INTO users (id, install_id, apple_sub, google_sub, artist_name, free_left) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, fields.install_id ?? null, fields.apple_sub ?? null, fields.google_sub ?? null, fields.artist_name ?? null, config.freeAiStencils);
+    return users.get(id)!;
+  },
+  update(id: string, fields: Partial<Omit<User, 'id' | 'created_at'>>): User {
+    const keys = Object.keys(fields) as (keyof typeof fields)[];
+    if (keys.length) {
+      const sql = `UPDATE users SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`;
+      getDb().prepare(sql).run(...keys.map((k) => fields[k] ?? null), id);
+    }
+    return users.get(id)!;
+  },
+  delete: (id: string) => getDb().prepare('DELETE FROM users WHERE id = ?').run(id),
+};
+
+export const stencils = {
+  get: (id: string) => getDb().prepare('SELECT * FROM stencils WHERE id = ?').get(id) as StencilRow | undefined,
+  insert(row: Omit<StencilRow, 'created_at'>) {
+    getDb()
+      .prepare('INSERT INTO stencils (id, user_id, engine, style, weight, portrait, width, height) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(row.id, row.user_id, row.engine, row.style, row.weight, row.portrait, row.width, row.height);
+  },
+  forUser: (userId: string) => getDb().prepare('SELECT id FROM stencils WHERE user_id = ?').all(userId) as { id: string }[],
+};
+
+/** Returns false if this webhook event was already processed. */
+export function markEventOnce(id: string): boolean {
+  const res = getDb().prepare('INSERT OR IGNORE INTO webhook_events (id) VALUES (?)').run(id);
+  return Number(res.changes) > 0;
+}
+
+/** Records a top-up store transaction; false if it was already credited (webhook and sync both see it). */
+export function markTopUpOnce(transactionId: string, userId: string): boolean {
+  const res = getDb().prepare('INSERT OR IGNORE INTO topups (transaction_id, user_id) VALUES (?, ?)').run(transactionId, userId);
+  return Number(res.changes) > 0;
+}

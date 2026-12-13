@@ -1,0 +1,44 @@
+/** All server settings come from environment variables (see ../.env.example). */
+const env = process.env;
+
+const bool = (v: string | undefined) => v === '1' || v === 'true';
+
+export const config = {
+  port: Number(env.PORT ?? 8787),
+  /** Secret for signing app session tokens. Must be set in production. */
+  sessionSecret: env.SESSION_SECRET ?? 'dev-only-insecure-secret-change-me',
+  dbPath: env.DB_PATH ?? 'data/tracery.db',
+  storageDir: env.STORAGE_DIR ?? 'data/files',
+  gemini: {
+    apiKey: env.GEMINI_API_KEY ?? '',
+    /** Nano Banana 2 */
+    imageModel: env.GEMINI_IMAGE_MODEL ?? 'gemini-3.1-flash-image',
+    /** Cheap text model used to name the subject and spot faces/pets. */
+    textModel: env.GEMINI_TEXT_MODEL ?? 'gemini-flash-lite-latest',
+    imageSize: env.GEMINI_IMAGE_SIZE ?? '2K',
+    timeoutMs: Number(env.GEMINI_TIMEOUT_MS ?? 60_000),
+  },
+  revenueCat: {
+    /** Secret API key (v1) used to re-read a subscriber after purchase. */
+    secretKey: env.REVENUECAT_SECRET_KEY ?? '',
+    /** Value RevenueCat sends in the Authorization header of webhooks. */
+    webhookAuth: env.REVENUECAT_WEBHOOK_AUTH ?? '',
+  },
+  apple: { bundleId: env.APPLE_BUNDLE_ID ?? 'app.tracery' },
+  google: { clientIds: (env.GOOGLE_CLIENT_IDS ?? '').split(',').filter(Boolean) },
+  freeAiStencils: Number(env.FREE_AI_STENCILS ?? 3),
+  /** Lets the app simulate purchases before RevenueCat exists. Never enable in production. */
+  devPurchases: bool(env.DEV_PURCHASES),
+  maxUploadBytes: 15 * 1024 * 1024,
+  /** Per-user stencils per minute. */
+  rateLimitPerMinute: Number(env.RATE_LIMIT_PER_MINUTE ?? 8),
+  production: env.NODE_ENV === 'production',
+};
+
+export function assertProductionConfig() {
+  if (!config.production) return;
+  const missing: string[] = [];
+  if (config.sessionSecret.startsWith('dev-only')) missing.push('SESSION_SECRET');
+  if (config.devPurchases) missing.push('DEV_PURCHASES must be off');
+  if (missing.length) throw new Error(`Unsafe production config: ${missing.join(', ')}`);
+}

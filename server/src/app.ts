@@ -1,0 +1,208 @@
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+
+import { issueToken, verifyApple, verifyGoogle, verifyToken } from './auth.js';
+import { config } from './config.js';
+import { canUseAi, chargeAi, isSubscribed, publicAccount, startPeriod, addTopUp } from './credits.js';
+import { newId, stencils, users, type User } from './db.js';
+import { drawStencil } from './engine/gemini.js';
+import { analyzePhoto, aiConfigured } from './engine/gemini.js';
+import { makeStencilImage, normalisePhoto } from './engine/index.js';
+import type { LineWeight, StencilStyle } from './engine/types.js';
+import { watermark } from './engine/watermark.js';
+import { PLANS, TOP_UP, type PlanId } from './plans.js';
+import { handleRevenueCatEvent, syncFromRevenueCat } from './revenuecat.js';
+import { storage } from './storage.js';
+
+type Env = { Variables: { user: User } };
+
+export type AppDeps = { draw?: typeof drawStencil; analyze?: typeof analyzePhoto };
+
+const log = (msg: string, extra: Record<string, unknown> = {}) => console.log(JSON.stringify({ t: new Date().toISOString(), msg, ...extra }));
+
+export function createApp(deps: AppDeps = {}) {
+  const draw = deps.draw ?? drawStencil;
+  const analyze = deps.analyze ?? analyzePhoto;
+  const app = new Hono<Env>();
+  const recent = new Map<string, number[]>();
+
+  app.onError((err, c) => {
+    log('error', { path: c.req.path, err: String(err?.stack ?? err) });
+    return c.json({ error: 'Something went wrong on our side. Please try again.' }, 500);
+  });
+
+  app.get('/health', (c) => c.json({ ok: true, ai: aiConfigured() }));
+
+  // ---------- auth ----------
+  const session = async (c: Context<Env>, user: User) => c.json({ token: await issueToken(user.id), account: publicAccount(user) });
+
+  app.post('/v1/auth/guest', async (c) => {
+    const { installId } = await c.req.json<{ installId?: string }>();
+    if (!installId || installId.length < 8 || installId.length > 128) return c.json({ error: 'installId required' }, 400);
+    // One guest account per install, so reinstalling the app or clearing data doesn't refill free stencils.
+    const user = users.byInstall(installId) ?? users.create({ install_id: installId });
+    return session(c, user);
+  });
+
+  app.post('/v1/auth/apple', async (c) => {
+    const { identityToken, fullName, installId } = await c.req.json<{ identityToken: string; fullName?: string | null; installId?: string }>();
+    let sub: string;
+    try {
+      sub = await verifyApple(identityToken);
+    } catch {
+      return c.json({ error: 'Apple sign-in could not be verified' }, 401);
+    }
+    return session(c, linkIdentity({ apple_sub: sub }, installId, fullName ?? null));
+  });
+
+  app.post('/v1/auth/google', async (c) => {
+    const { idToken, installId } = await c.req.json<{ idToken: string; installId?: string }>();
+    let sub: string;
+    try {
+      sub = await verifyGoogle(idToken);
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 401);
+    }
+    return session(c, linkIdentity({ google_sub: sub }, installId, null));
+  });
+
+  /** Existing account for this identity wins; otherwise the guest account on this phone is upgraded. */
+  function linkIdentity(identity: { apple_sub?: string; google_sub?: string }, installId: string | undefined, name: string | null): User {
+    const existing = identity.apple_sub ? users.byApple(identity.apple_sub) : users.byGoogle(identity.google_sub!);
+    if (existing) return existing;
+    const guest = installId ? users.byInstall(installId) : undefined;
+    if (guest && !guest.apple_sub && !guest.google_sub) return users.update(guest.id, { ...identity, artist_name: guest.artist_name ?? name });
+    return users.create({ ...identity, artist_name: name });
+  }
+
+  // ---------- everything below needs a session ----------
+  app.use('/v1/*', async (c, next) => {
+    if (c.req.path.startsWith('/v1/auth/') || c.req.path.startsWith('/v1/webhooks/')) return next();
+    const token = c.req.header('Authorization')?.replace(/^Bearer /, '');
+    const id = token ? await verifyToken(token) : null;
+    const user = id ? users.get(id) : undefined;
+    if (!user) return c.json({ error: 'Please sign in again', code: 'auth' }, 401);
+    c.set('user', user);
+    return next();
+  });
+
+  app.get('/v1/me', (c) => c.json({ account: publicAccount(c.get('user')) }));
+
+  app.patch('/v1/me', async (c) => {
+    const body = await c.req.json<{ artistName?: string; studio?: string }>();
+    const user = users.update(c.get('user').id, {
+      ...(body.artistName !== undefined ? { artist_name: body.artistName.slice(0, 60) } : {}),
+      ...(body.studio !== undefined ? { studio: body.studio.slice(0, 60) } : {}),
+    });
+    return c.json({ account: publicAccount(user) });
+  });
+
+  app.delete('/v1/me', async (c) => {
+    const user = c.get('user');
+    await storage.deleteUser(user.id);
+    users.delete(user.id);
+    return c.json({ ok: true });
+  });
+
+  const upload = bodyLimit({ maxSize: config.maxUploadBytes, onError: (c) => c.json({ error: 'That photo is too big (max 15 MB)' }, 413) });
+
+  async function readPhoto(c: Context<Env>): Promise<{ photo: Buffer; form: Record<string, string | File> } | Response> {
+    const form = (await c.req.parseBody()) as Record<string, string | File>;
+    const file = form.image;
+    if (!(file instanceof File)) return c.json({ error: 'Add a photo first' }, 400);
+    try {
+      return { photo: await normalisePhoto(Buffer.from(await file.arrayBuffer())), form };
+    } catch {
+      return c.json({ error: 'We could not read that photo. Try a JPEG or PNG.' }, 400);
+    }
+  }
+
+  app.post('/v1/analyze', upload, async (c) => {
+    const read = await readPhoto(c);
+    if (read instanceof Response) return read;
+    if (!aiConfigured()) return c.json({ subject: null, category: 'Other', portrait: false });
+    try {
+      return c.json(await analyze(read.photo));
+    } catch (e) {
+      log('analyze failed', { err: String(e) });
+      return c.json({ subject: null, category: 'Other', portrait: false });
+    }
+  });
+
+  app.post('/v1/stencils', upload, async (c) => {
+    let user = c.get('user');
+    const now = Date.now();
+    const hits = (recent.get(user.id) ?? []).filter((t) => now - t < 60_000);
+    if (hits.length >= config.rateLimitPerMinute) return c.json({ error: 'Slow down a little and try again in a minute' }, 429);
+    recent.set(user.id, [...hits, now]);
+
+    const read = await readPhoto(c);
+    if (read instanceof Response) return read;
+    const style: StencilStyle = read.form.style === 'shaded' ? 'shaded' : 'outline';
+    const weight: LineWeight = read.form.weight === 'Fine' || read.form.weight === 'Bold' ? read.form.weight : 'Medium';
+    const portrait = read.form.portrait === 'true';
+
+    const result = await makeStencilImage(read.photo, { style, weight, portrait }, canUseAi(user), draw);
+    if (result.engine === 'ai') user = chargeAi(user);
+    if (result.fallbackReason) log('tracer fallback', { user: user.id, reason: result.fallbackReason });
+
+    const id = newId('stn');
+    stencils.insert({ id, user_id: user.id, engine: result.engine, style, weight, portrait: portrait ? 1 : 0, width: result.width, height: result.height });
+    await storage.put(user.id, id, result.png);
+
+    const clean = isSubscribed(user);
+    return c.json({
+      id,
+      engine: result.engine,
+      watermarked: !clean,
+      previewPng: (clean ? result.png : await watermark(result.png)).toString('base64'),
+      cleanPng: clean ? result.png.toString('base64') : null,
+      width: result.width,
+      height: result.height,
+      account: publicAccount(user),
+    });
+  });
+
+  /** Clean file for a stencil made while on the free trial, once the artist subscribes. */
+  app.post('/v1/stencils/:id/unlock', async (c) => {
+    const user = c.get('user');
+    const row = stencils.get(c.req.param('id'));
+    if (!row || row.user_id !== user.id) return c.json({ error: 'Stencil not found' }, 404);
+    if (!isSubscribed(user)) return c.json({ error: 'Subscribe to unlock clean files', code: 'paywall' }, 402);
+    const png = await storage.get(user.id, row.id);
+    if (!png) return c.json({ error: 'Stencil not found' }, 404);
+    return c.json({ cleanPng: png.toString('base64') });
+  });
+
+  app.post('/v1/purchases/sync', async (c) => {
+    const user = await syncFromRevenueCat(c.get('user'));
+    return c.json({ account: publicAccount(user) });
+  });
+
+  /** Simulated purchases for testing before store accounts exist. Off unless DEV_PURCHASES=true. */
+  app.post('/v1/dev/grant', async (c) => {
+    if (!config.devPurchases) return c.json({ error: 'Not found' }, 404);
+    const body = await c.req.json<{ plan?: PlanId; topUp?: boolean }>();
+    let user = c.get('user');
+    if (body.plan && PLANS[body.plan]) {
+      const end = new Date();
+      end.setMonth(end.getMonth() + 1);
+      user = startPeriod(user, body.plan, end.toISOString());
+    }
+    if (body.topUp) user = addTopUp(user, TOP_UP.stencils);
+    return c.json({ account: publicAccount(user) });
+  });
+
+  // ---------- webhooks ----------
+  app.post('/v1/webhooks/revenuecat', async (c) => {
+    if (!config.revenueCat.webhookAuth || c.req.header('Authorization') !== config.revenueCat.webhookAuth) {
+      return c.json({ error: 'unauthorised' }, 401);
+    }
+    const { event } = await c.req.json<{ event: Parameters<typeof handleRevenueCatEvent>[0] }>();
+    const result = handleRevenueCatEvent(event);
+    log('revenuecat', { type: event.type, result });
+    return c.json({ ok: true, result });
+  });
+
+  return app;
+}
