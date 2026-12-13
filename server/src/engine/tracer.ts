@@ -11,7 +11,8 @@ const WORK = 1024; // detect edges at up to this size
 const OUT = 2000; // print-ready output size
 
 export async function trace(photo: Buffer, opts: StencilOptions): Promise<Mask> {
-  const g = await clahe(await toGray(photo, WORK, false));
+  const raw = await toGray(photo, WORK, false);
+  const g = await clahe(raw);
   // Blur scale follows image size so small and large photos trace alike.
   const sigma = (opts.portrait ? 0.9 : 1.2) * Math.max(0.5, Math.max(g.width, g.height) / WORK);
   const [a, b] = await Promise.all([blur(g, sigma), blur(g, sigma * 1.6)]);
@@ -34,6 +35,8 @@ export async function trace(photo: Buffer, opts: StencilOptions): Promise<Mask> 
   let ink = new Uint8Array(n);
   for (let i = 0; i < n; i++) ink[i] = d[i] >= t ? 1 : 0;
   let mask: Mask = removeSpecks({ data: ink, width: g.width, height: g.height }, Math.max(30, Math.round(n / 20000)));
+  // Shading only goes near the traced lines, so dark backgrounds (foliage, walls, vignettes) stay paper.
+  const nearLines = dilate(mask, Math.round(0.04 * Math.max(g.width, g.height))).data;
 
   // Upscale first so line weight and hatching are in print pixels.
   const scale = OUT / Math.max(g.width, g.height);
@@ -43,17 +46,21 @@ export async function trace(photo: Buffer, opts: StencilOptions): Promise<Mask> 
   mask = dilate(mask, Math.round((opts.weight === 'Bold' ? 2.5 : opts.weight === 'Medium' ? 1.5 : 0.5) * Math.max(1, scale / 2)));
 
   if (opts.style === 'shaded') {
-    // Thin diagonal hatching in the darkest 22% (single) and 8% (cross-hatched) of the image.
-    const tone = await blur(g, 3 * Math.max(1, Math.max(g.width, g.height) / WORK));
+    // Thin diagonal hatching in the darkest 22% (single) and 8% (cross-hatched) of the image, but only
+    // where the photo is actually dark (so light photos such as lettering on paper get no shading) and
+    // only near the traced lines. Tone is read from the photo before contrast boosting.
+    const tone = await blur(raw, 3 * Math.max(1, Math.max(g.width, g.height) / WORK));
     const sorted = Uint8Array.from(tone.data).sort();
-    const t1 = sorted[Math.floor(n * 0.22)];
-    const t2 = sorted[Math.floor(n * 0.08)];
+    const t1 = Math.min(sorted[Math.floor(n * 0.22)], 110);
+    const t2 = Math.min(sorted[Math.floor(n * 0.08)], 70);
     const out = new Uint8Array(mask.data);
     const gap = 14;
     for (let y = 0; y < H; y++) {
       const ty = Math.min(g.height - 1, Math.floor(y / scale));
       for (let x = 0; x < W; x++) {
-        const v = tone.data[ty * g.width + Math.min(g.width - 1, Math.floor(x / scale))];
+        const gi = ty * g.width + Math.min(g.width - 1, Math.floor(x / scale));
+        if (!nearLines[gi]) continue;
+        const v = tone.data[gi];
         const h1 = (x + y) % gap < 2;
         const h2 = h1 || (x - y + gap * 1000) % gap < 2;
         if ((v < t1 && h1) || (v < t2 && h2)) out[y * W + x] = 1;
