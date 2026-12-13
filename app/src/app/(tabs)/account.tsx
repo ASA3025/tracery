@@ -6,6 +6,7 @@ import { Button, Card, Group, IconButton, Row, Screen, T, UsageMeter } from '@/c
 import { planById, TOP_UP } from '@/lib/plans';
 import { buyTopUp, manageSubscription, PurchaseCancelled, purchasesEnabled, restore } from '@/lib/purchases';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
+import { config } from '@/lib/config';
 import { colors, fonts } from '@/lib/theme';
 
 const date = (iso: string | null) =>
@@ -55,7 +56,7 @@ export default function Account() {
         {subscribed ? (
           <UsageMeter left={account.creditsLeft} total={account.creditsTotal} note={account.resetsAt ? `Resets ${date(account.resetsAt)}` : undefined} />
         ) : (
-          <UsageMeter left={aiStencilsLeft(account)} total={3} label="Free AI stencils" />
+          <UsageMeter left={aiStencilsLeft(account)} total={config.freeAiStencils} label="Free AI stencils" />
         )}
       </Card>
 

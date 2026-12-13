@@ -8,7 +8,7 @@
     "scheme": "tracery",
     "userInterfaceStyle": "dark",
     "ios": {
-      "bundleIdentifier": "app.tracery",
+      "bundleIdentifier": "com.gettracery.app",
       "supportsTablet": true,
       "usesAppleSignIn": true,
       "infoPlist": {
@@ -25,7 +25,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "app.tracery",
+      "package": "com.gettracery.app",
       "permissions": [
         "android.permission.CAMERA"
       ]

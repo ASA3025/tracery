@@ -41,8 +41,8 @@ export default function SignIn() {
       footer={
         <>
           {apple ? <Button variant="light" title="Continue with Apple" loading={busy === 'apple'} onPress={() => run('apple', signInWithApple)} /> : null}
-          <Button variant="secondary" title="Continue with Google" loading={busy === 'google'} onPress={() => run('google', continueAsGuest)} />
-          <Button variant="secondary" title="Continue with email" loading={busy === 'email'} onPress={() => run('email', continueAsGuest)} />
+          {/* Google and email sign-in arrive once their accounts are set up (see docs/SETUP.md). */}
+          <Button variant="secondary" title="Continue without an account" loading={busy === 'guest'} onPress={() => run('guest', continueAsGuest)} />
           <Text style={styles.legal}>
             New here? You get 3 AI stencils free, no card needed. By continuing you agree to the{' '}
             <Text style={styles.link} onPress={() => Linking.openURL(config.legal.terms)}>Terms</Text> and{' '}
@@ -57,7 +57,11 @@ export default function SignIn() {
       </View>
       <View style={{ gap: 8 }}>
         <T.Display accessibilityRole="header">Your stencils, on every phone</T.Display>
-        <T.Body>Sign in to save your library and pick up on {Platform.OS === 'android' ? 'Android or iPhone' : 'iPhone or Android'}.</T.Body>
+        <T.Body>
+          {apple
+            ? `Sign in to save your library and pick up on ${Platform.OS === 'android' ? 'Android or iPhone' : 'iPhone or Android'}.`
+            : 'Start without an account. Your free stencils and library are kept on this phone.'}
+        </T.Body>
       </View>
     </Screen>
   );
