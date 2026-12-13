@@ -1,0 +1,77 @@
+import { router } from 'expo-router';
+import { ActionSheetIOS, Alert, Linking, Platform, View } from 'react-native';
+
+import { Button, Group, Row, Screen, Segmented, Toggle, TopBar } from '@/components/ui';
+import { api } from '@/lib/api';
+import { config, isDemoMode } from '@/lib/config';
+import { useStore } from '@/lib/store';
+import type { LineWeight, Paper, StencilStyle, Units } from '@/lib/types';
+
+/** Cross-platform "pick one" sheet. */
+function pick<V extends string>(title: string, options: readonly V[], onPick: (v: V) => void) {
+  if (Platform.OS === 'ios') {
+    ActionSheetIOS.showActionSheetWithOptions({ title, options: [...options, 'Cancel'], cancelButtonIndex: options.length }, (i) => {
+      if (i < options.length) onPick(options[i]);
+    });
+  } else {
+    Alert.alert(title, undefined, [...options.map((o) => ({ text: o, onPress: () => onPick(o) })), { text: 'Cancel', style: 'cancel' as const }]);
+  }
+}
+
+export default function Settings() {
+  const settings = useStore((s) => s.settings);
+  const update = useStore((s) => s.updateSettings);
+  const signOut = useStore((s) => s.signOut);
+  const stencils = useStore((s) => s.stencils);
+  const removeStencil = useStore((s) => s.removeStencil);
+
+  const leave = () => {
+    signOut();
+    router.replace('/welcome');
+  };
+
+  const deleteAccount = () =>
+    Alert.alert('Delete your account?', 'This deletes your stencils and account. Active store subscriptions must be cancelled in the App Store or Google Play.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            if (!isDemoMode) await api.deleteAccount();
+          } catch (e) {
+            return Alert.alert('Could not delete', (e as Error).message);
+          }
+          stencils.forEach((s) => removeStencil(s.id));
+          leave();
+        },
+      },
+    ]);
+
+  return (
+    <Screen scroll>
+      <TopBar title="Settings" />
+      <Group title="Stencil defaults">
+        <Row label="Default style" value={settings.defaultStyle === 'outline' ? 'Outline' : 'Shaded'} onPress={() => pick('Default style', ['Outline', 'Shaded'] as const, (v) => update({ defaultStyle: v.toLowerCase() as StencilStyle }))} />
+        <Row label="Line weight" value={settings.defaultWeight} onPress={() => pick<LineWeight>('Line weight', ['Fine', 'Medium', 'Bold'], (v) => update({ defaultWeight: v }))} />
+        <Row label="Portrait mode" value={settings.portraitAuto ? 'Auto' : 'Off'} onPress={() => pick('Portrait mode', ['Auto', 'Off'] as const, (v) => update({ portraitAuto: v === 'Auto' }))} />
+      </Group>
+
+      <Group title="Printing">
+        <Row label="Units" right={<View style={{ width: 120 }}><Segmented<Units> options={['cm', 'in']} value={settings.units} onChange={(u) => update({ units: u })} /></View>} />
+        <Row label="Default paper" value={settings.paper} onPress={() => pick<Paper>('Default paper', ['A4', 'Letter', 'Thermal'], (v) => update({ paper: v }))} />
+        <Row label="Mirror for transfer" right={<Toggle label="Mirror for transfer" value={settings.mirror} onChange={(mirror) => update({ mirror })} />} />
+      </Group>
+
+      <Group title="App">
+        <Row label="Notifications" right={<Toggle label="Notifications" value={settings.notifications} onChange={(notifications) => update({ notifications })} />} />
+        <Row label="Help & feedback" onPress={() => Linking.openURL(`mailto:${config.legal.support}`)} />
+        <Row label="Privacy" onPress={() => Linking.openURL(config.legal.privacy)} />
+        <Row label="Terms" onPress={() => Linking.openURL(config.legal.terms)} />
+      </Group>
+
+      <Button variant="secondary" title="Sign out" onPress={leave} />
+      <Button variant="danger" title="Delete account" onPress={deleteAccount} />
+    </Screen>
+  );
+}
