@@ -1,0 +1,61 @@
+# Accounts and keys to set up before launch
+
+Everything below is stubbed behind config, so the app and server already run without them
+(demo mode / tracer only / simulated purchases). Do them in this order.
+
+## 1. Google AI Studio (the stencil AI) – 10 minutes
+1. Go to https://aistudio.google.com/apikey, create an API key in a new Google Cloud project.
+2. Turn on billing for that project (Nano Banana 2 is paid; about 5p per stencil at 2K).
+3. Set a monthly budget alert in Google Cloud Billing (e.g. £50) so a bug can't run up a bill.
+4. Put the key in the server env as `GEMINI_API_KEY`. Never put it in the app.
+
+## 2. Host the server – 20 minutes
+Any Docker host with a persistent volume works. Simplest: **Fly.io** or **Railway**, smallest instance.
+1. Deploy `server/` with its `Dockerfile`, mount a volume at `/data`.
+2. Env vars: `NODE_ENV=production`, `SESSION_SECRET` (run `openssl rand -hex 32`), `GEMINI_API_KEY`,
+   later `REVENUECAT_SECRET_KEY` and `REVENUECAT_WEBHOOK_AUTH`.
+3. Point `api.tracery.app` at it once you own the domain. Check `https://api.tracery.app/health`.
+4. In the app, set `EXPO_PUBLIC_API_URL=https://api.tracery.app` (EAS env var or `app/.env.local`).
+
+While testing before the stores are ready you can set `DEV_PURCHASES=true` on a *staging*
+server to fake purchases. Production refuses to start with it on.
+
+## 3. Apple – Apple Developer Program (£79/year)
+1. Enrol at https://developer.apple.com/programs/ (as yourself or a company).
+2. App Store Connect → new app, bundle id **`app.tracery`**, name Tracery.
+3. Enable **Sign in with Apple** on the bundle id.
+4. Create the subscriptions in one subscription group "Tracery":
+   - `tracery_starter_monthly` £9.99/month
+   - `tracery_pro_monthly` £22.99/month
+   - `tracery_studio_monthly` £54.99/month
+   and a consumable `tracery_topup_10` at £3.99.
+5. Make an App Store Connect API key (In-App Purchase type) for RevenueCat.
+
+## 4. Google Play Console ($25 once)
+1. Sign up at https://play.google.com/console, create app with package **`app.tracery`**.
+2. Same products: three subscriptions (one monthly base plan each) with the ids above, and an in-app product `tracery_topup_10`.
+3. Create a service account for RevenueCat (RevenueCat's guide walks through it).
+4. New personal developer accounts must run a closed test with testers for 14 days before
+   production; start this early.
+
+## 5. RevenueCat (free until $2.5k/month revenue)
+1. Create a project at https://app.revenuecat.com, add the iOS and Android apps.
+2. Import the 4 products, create an entitlement **`pro`** attached to the 3 subscriptions.
+3. Copy the public SDK keys into the app env: `EXPO_PUBLIC_REVENUECAT_IOS_KEY`, `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY`.
+4. Copy the secret API key (v1) into the server as `REVENUECAT_SECRET_KEY`.
+5. Integrations → Webhooks: URL `https://api.tracery.app/v1/webhooks/revenuecat`,
+   Authorization header value e.g. `Bearer <random string>`; put the same value in `REVENUECAT_WEBHOOK_AUTH`.
+
+## 6. Expo / EAS (free tier is fine to start)
+1. `npm i -g eas-cli`, `eas login`, then in `app/`: `eas init` (links the project).
+2. `eas build --profile development --platform all` → install the dev build on your phones.
+3. When ready: `eas build --profile production` and `eas submit`.
+
+## 7. Website pages (on tracery.app)
+The app links to `https://tracery.app/terms`, `/privacy` and `hello@tracery.app`.
+Both stores require a privacy policy URL. Change the links with the `EXPO_PUBLIC_*_URL` env vars if needed.
+
+## Later
+- **Google sign-in**: needs a Google OAuth client (iOS, Android, web) and `@react-native-google-signin/google-signin`;
+  server side is already done (`GOOGLE_CLIENT_IDS`).
+- **Studio seats**: Studio currently shares 300 AI stencils on one login; invite a second artist later.

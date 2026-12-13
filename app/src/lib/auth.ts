@@ -7,10 +7,10 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
-import { api, setAuthToken } from './api';
+import { api, ApiError, setAuthToken } from './api';
 import { isDemoMode } from './config';
 import { configurePurchases } from './purchases';
-import { newId } from './stencils';
+import { newId } from './id';
 import { useStore } from './store';
 import type { Account } from './types';
 
@@ -46,8 +46,9 @@ export async function bootstrapSession() {
       const { account: fresh } = await api.me();
       useStore.getState().updateAccount(fresh);
       return;
-    } catch {
-      // token expired or server unreachable: fall through to guest only if we have no token
+    } catch (e) {
+      // Expired session: get a fresh one. Offline: keep the old one and try again next launch.
+      if (e instanceof ApiError && e.status === 401) await refreshSession().catch(() => undefined);
       return;
     }
   }
@@ -76,10 +77,16 @@ export async function signInWithApple() {
   apply(token, account, 'apple');
 }
 
-/**
- * Google and email sign-in need a Google OAuth client id / email provider,
- * which don't exist yet. Until then they continue as a guest on this phone.
- */
+/** The server no longer knows our token (e.g. it expired): start a fresh guest session on this install. */
+export async function refreshSession() {
+  useStore.getState().updateAccount({ token: null });
+  setAuthToken(null);
+  if (isDemoMode) return;
+  const { token, account } = await api.guest(await installId());
+  apply(token, account, useStore.getState().account.signedInWith ?? 'guest');
+}
+
+/** Keep using the guest account on this phone (Google and email sign-in come later). */
 export async function continueAsGuest() {
   await bootstrapSession();
   useStore.getState().updateAccount({ signedInWith: 'guest' });

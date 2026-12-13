@@ -6,13 +6,16 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
 import { api, ApiError } from './api';
+import { refreshSession } from './auth';
 import { config, isDemoMode } from './config';
 import { loadImage, traceImage, watermark } from './engine/onDevice';
 import { copyInto, writeBase64 } from './files';
 import { isSubscribed, useStore } from './store';
 import type { Category, LineWeight, PhotoAnalysis, Stencil, StencilResult, StencilStyle } from './types';
 
-export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+import { newId } from './id';
+
+export { newId };
 
 /** Downscale, fix orientation and convert HEIC to JPEG before upload. */
 export async function preparePhoto(uri: string): Promise<{ uri: string; width: number; height: number }> {
@@ -65,6 +68,18 @@ async function makeDemo(opts: MakeOptions): Promise<StencilResult> {
   return result;
 }
 
+/** Runs an API call; on an expired session, signs in again once and retries. */
+async function withSession<T>(call: () => Promise<T>): Promise<T> {
+  if (!useStore.getState().account.token) await refreshSession();
+  try {
+    return await call();
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 401)) throw e;
+    await refreshSession();
+    return call();
+  }
+}
+
 export async function makeStencil(opts: MakeOptions): Promise<Stencil> {
   const state = useStore.getState();
   let result: StencilResult;
@@ -72,7 +87,7 @@ export async function makeStencil(opts: MakeOptions): Promise<Stencil> {
     result = await makeDemo(opts);
   } else {
     try {
-      result = await api.createStencil(opts.photoUri, opts);
+      result = await withSession(() => api.createStencil(opts.photoUri, opts));
     } catch (e) {
       // Auth/validation errors are real problems; anything else (offline, timeout, 5xx) falls back.
       if (e instanceof ApiError && e.status >= 400 && e.status < 500) throw e;
@@ -118,7 +133,7 @@ export async function unlockStencil(id: string): Promise<boolean> {
     png = await traceAgain();
   } else {
     try {
-      png = (await api.unlock(id)).cleanPng;
+      png = (await withSession(() => api.unlock(id))).cleanPng;
     } catch (e) {
       // Stencils traced on the phone while offline have no server copy: trace them again cleanly.
       if (e instanceof ApiError && e.status === 404) png = await traceAgain();

@@ -7,6 +7,7 @@ import { RoseArt } from '@/components/Art';
 import { Button, Card, Chip, IconButton, Screen, T, UsageMeter } from '@/components/ui';
 import { useDraft } from '@/lib/draft';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
+import { config } from '@/lib/config';
 import { colors, fonts } from '@/lib/theme';
 import type { Category, Stencil } from '@/lib/types';
 
@@ -47,7 +48,7 @@ export default function Library() {
             {subscribed ? (
               <UsageMeter left={account.creditsLeft} total={account.creditsTotal} />
             ) : (
-              <UsageMeter left={aiStencilsLeft(account)} total={3} label="Free AI stencils" note="See plans" />
+              <UsageMeter left={aiStencilsLeft(account)} total={config.freeAiStencils} label="Free AI stencils" note="See plans" />
             )}
           </Card>
         </Pressable>
