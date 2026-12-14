@@ -50,8 +50,9 @@ export function stencilPrompt(opts: StencilOptions): string {
   if (opts.style === 'shaded') {
     lines.push(
       'Draw thin, crisp, even-weight SOLID lines for contours and main feature edges.',
-      'Render every shadow and dark area with fine parallel hatching lines that follow the form, adding cross-hatching in the darkest areas, like a pen-and-ink engraving.',
-      'Always leave white paper visible between hatch lines. Never fill any area with solid black, even dark objects, black fur or black patterns: draw them as dense cross-hatching instead. Only the pupils may be solid.',
+      'Render shadows with very fine, light, airy hatching: thin parallel strokes that curve with the form, spaced well apart in mid-tones and closer together only in the deepest shadows, with cross-hatching kept for the very darkest spots.',
+      'The overall stencil should look light and open, mostly white paper, like a delicate pen study, so it transfers cleanly and the artist can build up shading on skin.',
+      'Never fill any area with solid black, even dark objects, black fur or black patterns: draw them as hatching with white gaps instead. Only the pupils may be solid. Leave highlights completely empty.',
       'Mark the edges of highlights and light zones with dotted lines made of small separate dots.',
       'If the subject is flat graphic art such as lettering, a logo or a geometric pattern, draw it as clean solid outlines only.',
     );
