@@ -6,10 +6,13 @@
 import sharp from 'sharp';
 
 import { AiFailed, AiRefused, aiConfigured, drawStencil } from './gemini.js';
-import { cleanAiDrawing, UnusableDrawing } from './postprocess.js';
+import { cleanAiDrawing, greyShare, UnusableDrawing } from './postprocess.js';
 import { maskToPng } from './raster.js';
 import { trace } from './tracer.js';
 import type { StencilOptions } from './types.js';
+
+/** Grey-tone share above which an AI drawing is redrawn once (clean drawings score under 0.005). */
+const GREY_RETRY = 0.02;
 
 export type EngineResult = { png: Buffer; width: number; height: number; engine: 'ai' | 'tracer'; fallbackReason?: string };
 
@@ -21,7 +24,12 @@ export async function makeStencilImage(photo: Buffer, opts: StencilOptions, useA
   let fallbackReason: string | undefined;
   if (useAi && aiConfigured()) {
     try {
-      const drawing = await draw(photo, opts);
+      let drawing = await draw(photo, opts);
+      // Now and then the model shades dark subjects with grey instead of lines. One retry fixes it most of the time.
+      if ((await greyShare(drawing)) > GREY_RETRY) {
+        const second = await draw(photo, opts).catch(() => null);
+        if (second && (await greyShare(second)) < (await greyShare(drawing))) drawing = second;
+      }
       const mask = await cleanAiDrawing(drawing, opts.weight, opts.style);
       return { png: await maskToPng(mask), width: mask.width, height: mask.height, engine: 'ai' };
     } catch (e) {

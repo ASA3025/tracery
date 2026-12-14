@@ -21,7 +21,50 @@ const HATCH_WIDTH = 2;
 // Outline kept around an opened-up solid area.
 const RIM = 3;
 
+// Dotted guides: pieces of ink at most this many px (at 2400) across count as dots and get one extra step of growth.
+const DOT_MAX_SIDE = 14;
+const DOT_MAX_AREA = 120;
+
 export class UnusableDrawing extends Error {}
+
+/**
+ * Share of the drawing that is soft grey tone rather than line ink or the
+ * anti-aliased edge of a line. A clean line drawing scores near 0; a drawing
+ * where the model shaded with grey gradients scores well above 0.02.
+ */
+export async function greyShare(png: Buffer): Promise<number> {
+  const g = await toGray(png, 800, false);
+  const dark = new Uint8Array(g.data.length);
+  for (let i = 0; i < dark.length; i++) dark[i] = g.data[i] < 70 ? 1 : 0;
+  const nearDark = dilate({ data: dark, width: g.width, height: g.height }, 1).data;
+  let grey = 0;
+  for (let i = 0; i < dark.length; i++) if (g.data[i] >= 70 && g.data[i] <= 190 && !nearDark[i]) grey++;
+  return grey / dark.length;
+}
+
+/** Makes dotted guides read clearly at print size: small, compact ink pieces grow one more step (gap-safe). */
+export function boldenDots(mask: Mask): Mask {
+  const { width: w, height: h } = mask;
+  const { labels, sizes } = labelComponents(mask);
+  const x0 = new Int32Array(sizes.length).fill(w), x1 = new Int32Array(sizes.length).fill(-1);
+  const y0 = new Int32Array(sizes.length).fill(h), y1 = new Int32Array(sizes.length).fill(-1);
+  for (let i = 0; i < labels.length; i++) {
+    const l = labels[i];
+    if (!l) continue;
+    const x = i % w, y = (i / w) | 0;
+    if (x < x0[l]) x0[l] = x; if (x > x1[l]) x1[l] = x; if (y < y0[l]) y0[l] = y; if (y > y1[l]) y1[l] = y;
+  }
+  const isDot = (l: number) => sizes[l] <= DOT_MAX_AREA && x1[l] - x0[l] < DOT_MAX_SIDE && y1[l] - y0[l] < DOT_MAX_SIDE;
+  const dots = new Uint8Array(labels.length);
+  let any = false;
+  for (let i = 0; i < labels.length; i++) if (labels[i] && isDot(labels[i])) { dots[i] = 1; any = true; }
+  if (!any) return mask;
+  const near = dilate({ data: dots, width: w, height: h }, 1).data;
+  const grown = dilateKeepGaps(mask, 1, MIN_GAP).data;
+  const out = new Uint8Array(mask.data);
+  for (let i = 0; i < out.length; i++) if (grown[i] && near[i]) out[i] = 1;
+  return { data: out, width: w, height: h };
+}
 
 /**
  * Finds solid black areas and opens them up. Shaded: interior becomes
@@ -75,5 +118,6 @@ export async function cleanAiDrawing(png: Buffer, weight: LineWeight, style: Ste
   if (inkRatio(mask) > 0.4) throw new UnusableDrawing(`ink ratio after clean-up ${inkRatio(mask).toFixed(3)}`);
   // Hatching is already dense: shaded stencils grow one step less so shadows stay light enough to read.
   mask = dilateKeepGaps(mask, style === 'shaded' ? GROW[weight] - 1 : GROW[weight], MIN_GAP);
+  if (style === 'outline') mask = boldenDots(mask);
   return cropToInk(mask);
 }
