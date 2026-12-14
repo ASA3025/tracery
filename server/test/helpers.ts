@@ -54,3 +54,13 @@ export async function solidDrawing(): Promise<Buffer> {
   </svg>`;
   return sharp(Buffer.from(svg)).png().toBuffer();
 }
+
+/** An AI answer that shaded with soft grey instead of lines. */
+export async function greyDrawing(): Promise<Buffer> {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="768">
+    <defs><radialGradient id="r"><stop offset="0" stop-color="#bbb"/><stop offset="1" stop-color="#777"/></radialGradient></defs>
+    <rect width="1024" height="768" fill="#fff"/>
+    <circle cx="512" cy="384" r="250" fill="url(#r)" stroke="#000" stroke-width="3"/>
+  </svg>`;
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}

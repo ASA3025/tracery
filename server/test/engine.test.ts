@@ -5,11 +5,12 @@ import { test } from 'node:test';
 import sharp from 'sharp';
 
 import { stencilPrompt } from '../src/engine/gemini.js';
-import { cleanAiDrawing, openSolidAreas, UnusableDrawing } from '../src/engine/postprocess.js';
+import { makeStencilImage } from '../src/engine/index.js';
+import { boldenDots, cleanAiDrawing, greyShare, openSolidAreas, UnusableDrawing } from '../src/engine/postprocess.js';
 import { dilate, dilateKeepGaps, inkRatio, maskToPng, removeSpecks, type Mask } from '../src/engine/raster.js';
 import { trace } from '../src/engine/tracer.js';
 import { watermark } from '../src/engine/watermark.js';
-import { blankDrawing, dottedDrawing, sampleDrawing, samplePhoto, solidDrawing } from './helpers.js';
+import { blankDrawing, dottedDrawing, greyDrawing, sampleDrawing, samplePhoto, solidDrawing } from './helpers.js';
 
 test('tracer draws lines on a photo and leaves flat areas as paper', async () => {
   const mask = await trace(await samplePhoto(), { style: 'outline', weight: 'Medium', portrait: false });
@@ -118,4 +119,27 @@ test('solid black areas become hatching (Shaded) or an outline (Outline); small 
   const { mask } = openSolidAreas({ data, width: w, height: w }, 'outline');
   assert.equal(mask.data[100 * w + 100], 1, 'pupil kept');
   assert.equal(mask.data[500 * w + 500], 0, 'big disc opened');
+});
+
+test('grey shading is detected, and such a drawing is redrawn once', async () => {
+  assert.ok((await greyShare(await sampleDrawing())) < 0.005);
+  assert.ok((await greyShare(await greyDrawing())) > 0.05);
+  let calls = 0;
+  const draw = async () => (++calls === 1 ? greyDrawing() : sampleDrawing());
+  const r = await makeStencilImage(await samplePhoto(), { style: 'outline', weight: 'Medium', portrait: false }, true, draw);
+  assert.equal(calls, 2);
+  assert.equal(r.engine, 'ai');
+  calls = 0;
+  await makeStencilImage(await samplePhoto(), { style: 'outline', weight: 'Medium', portrait: false }, true, async () => (++calls, sampleDrawing()));
+  assert.equal(calls, 1, 'clean drawings are not redrawn');
+});
+
+test('dots grow one extra step, lines do not', () => {
+  const w = 60;
+  const data = new Uint8Array(w * w);
+  for (let y = 28; y < 32; y++) for (let x = 10; x < 14; x++) data[y * w + x] = 1; // 4x4 dot
+  for (let y = 10; y < 50; y++) for (let x = 40; x < 43; x++) data[y * w + x] = 1; // long line
+  const out = boldenDots({ data, width: w, height: w });
+  assert.equal(out.data[30 * w + 9], 1, 'dot grew');
+  assert.equal(out.data[30 * w + 39], 0, 'line unchanged');
 });

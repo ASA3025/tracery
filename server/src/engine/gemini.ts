@@ -61,8 +61,13 @@ export function stencilPrompt(opts: StencilOptions): string {
       'Otherwise use two kinds of line.',
       'SOLID lines: thin, crisp and even in weight, for the outer contour, every main feature edge, and important inner detail such as eyes, lips, hair or fur flow strands, markings and folds.',
       'DOTTED lines: bold rows of evenly spaced, clearly separated round dots, each dot about as wide as the solid lines, that map out the shading for the artist.',
-      'Use them generously, like a shading map: outline every shadow shape and every dark marking or patch, trace the borders between light, mid and dark zones, and follow the form with a few dotted contour lines across larger areas (cheeks, muscles, petals, wings, fabric folds).',
-      'Every area that would be shaded in the finished tattoo should be bounded by dotted lines. Never use dotted lines for something that should be a solid outline.',
+      'Draw the dotted lines as a full shading map, the way top stencil artists do, not just along edges:',
+      '(1) outline every shadow shape and every dark marking or patch, and trace the borders between light, mid and dark tones;',
+      '(2) inside each shaded form, add one or two dotted lines running parallel to its edge, about a quarter of the way in, to show how far the shading fades into the form (inside petals, leaves, wings, folds and muscles);',
+      '(3) across large tonal areas, add dotted flow lines that follow the form: down hair masses between the solid strands, across cheeks, under cheekbones, around eye sockets, along the sides of the nose, under the lower lip, along the jaw and the neck shadow, and across fur in the direction it grows.',
+      'Dark or black parts of the subject (black wings, black fur, dark clothing, shadows) stay white paper, mapped with dotted lines: never fill them and never shade them grey.',
+      'Every area that would be shaded in the finished tattoo should be bounded and crossed by dotted lines. Leave the brightest highlights empty. Never use dotted lines for something that should be a solid outline.',
+      'Only draw lines for edges, markings and tones that are actually visible in the photo: do not add texture, patterns, scales, veins or decoration that is not there.',
     );
   }
   lines.push('The finished image must contain only pure black lines and dots on white: no grey tones, no soft shading and no gradients anywhere.');
