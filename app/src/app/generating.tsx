@@ -42,6 +42,7 @@ export default function Generating() {
       style: draft.style,
       weight: draft.weight,
       portrait: draft.portrait,
+      detail: draft.detail,
       subject: draft.subject,
       category: draft.category,
     })

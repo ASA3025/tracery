@@ -1,7 +1,7 @@
 /** The stencil being set up (photo → style → generating). Not persisted. */
 import { create } from 'zustand';
 
-import type { Category, LineWeight, StencilStyle } from './types';
+import type { Category, Detail, LineWeight, StencilStyle } from './types';
 
 type Draft = {
   photoUri: string | null;
@@ -13,6 +13,7 @@ type Draft = {
   analyzed: boolean;
   style: StencilStyle;
   weight: LineWeight;
+  detail: Detail;
   set: (p: Partial<Omit<Draft, 'set' | 'reset'>>) => void;
   reset: () => void;
 };
@@ -26,6 +27,7 @@ const initial = {
   analyzed: false,
   style: 'outline' as StencilStyle,
   weight: 'Medium' as LineWeight,
+  detail: 'detailed' as Detail,
 };
 
 export const useDraft = create<Draft>()((set) => ({

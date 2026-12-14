@@ -172,3 +172,16 @@ test('several drawings: the judge picks one, a missing object triggers one more 
   const r4 = await bestDrawing(photo, opts, async () => (calls++ === 0 ? grey : drawings[0]), async () => ({ best: 0, missing: [] }), 2);
   assert.equal(r4.png, drawings[0], 'grey drawings never win over clean ones');
 });
+
+test('Simple detail asks for fewer lines, Detailed keeps the full shading map', () => {
+  const detailed = stencilPrompt({ style: 'outline', weight: 'Medium', portrait: false, detail: 'detailed' });
+  const simple = stencilPrompt({ style: 'outline', weight: 'Medium', portrait: false, detail: 'simple' });
+  assert.ok(!/SIMPLE stencil/.test(detailed));
+  assert.ok(/SIMPLE stencil/.test(simple) && /few dotted lines/.test(simple) && !/full shading map/.test(simple));
+  assert.ok(/deepest shadow/.test(stencilPrompt({ style: 'shaded', weight: 'Medium', portrait: false, detail: 'simple' })));
+});
+
+test('Simple tracer still draws the subject', async () => {
+  const simple = inkRatio(await trace(await samplePhoto(), { style: 'outline', weight: 'Medium', portrait: false, detail: 'simple' }));
+  assert.ok(simple > 0.005, `simple ink ${simple}`);
+});

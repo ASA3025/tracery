@@ -9,7 +9,7 @@ import { Button, Card, Screen, Segmented, T, Toggle, TopBar } from '@/components
 import { portraitWeight, useDraft } from '@/lib/draft';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
-import type { LineWeight, StencilStyle } from '@/lib/types';
+import type { Detail, LineWeight, StencilStyle } from '@/lib/types';
 
 const STYLES: { id: StencilStyle; name: string; desc: string }[] = [
   { id: 'outline', name: 'Outline', desc: 'Clean single lines' },
@@ -89,6 +89,14 @@ export default function ChooseStyle() {
             </Pressable>
           );
         })}
+      </View>
+
+      <View style={{ gap: 10 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+          <T.Label>Detail</T.Label>
+          <T.Small>{draft.detail === 'simple' ? 'Main lines only, quick to line' : 'Full shading guides'}</T.Small>
+        </View>
+        <Segmented<Detail> options={['simple', 'detailed']} labels={{ simple: 'Simple', detailed: 'Detailed' }} value={draft.detail} onChange={(detail) => draft.set({ detail })} />
       </View>
 
       <View style={{ gap: 10 }}>

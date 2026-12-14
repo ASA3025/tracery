@@ -3,7 +3,7 @@ import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Button, Card, Pill, Screen, Segmented, T, Toggle, TopBar } from '@/components/ui';
+import { Button, Card, Chip, Pill, Screen, Segmented, T, Toggle, TopBar } from '@/components/ui';
 import {
   exportPixels, exportStencil, formatLength, heightFor, MARGIN_CM, MAX_WIDTH_CM, oneSheetWidthCm, PAPER_CM, PRINTERS, printInk,
   printStencil, sheetsFor, type ExportOptions,
@@ -14,6 +14,8 @@ import { colors, fonts } from '@/lib/theme';
 import type { ExportFormat, Ink, Paper, Printer, Units } from '@/lib/types';
 
 const STAGE_W = 300;
+/** Typical widths for common placements, as a starting point. */
+const PLACEMENTS: [string, number][] = [['Wrist', 5], ['Forearm', 9], ['Calf', 12], ['Thigh', 16], ['Chest', 22], ['Back', 32]];
 const SHEET_W = 150;
 
 export default function PrintScreen() {
@@ -115,6 +117,11 @@ export default function PrintScreen() {
             <Pressable accessibilityRole="button" accessibilityLabel="Bigger" onPress={() => setWidth(width + step)} style={styles.stepBtn}><Text style={styles.stepText}>+</Text></Pressable>
           </View>
         </View>
+        <View style={styles.chips}>
+          {PLACEMENTS.map(([label, cm]) => (
+            <Chip key={label} label={`${label} ${units === 'cm' ? cm : Math.round((cm / 2.54) * 4) / 4}${units === 'cm' ? ' cm' : '"'}`} on={Math.abs(width - cm) < 0.05} onPress={() => setWidth(cm)} />
+          ))}
+        </View>
         {sheets > 1 ? (
           <Button variant="ghost" title={`Fit on one sheet (${formatLength(oneSheet, units)})`} onPress={() => setWidth(Math.floor(oneSheet * 10) / 10)} style={{ alignSelf: 'flex-start', paddingHorizontal: 0 }} />
         ) : null}
@@ -181,6 +188,7 @@ const styles = StyleSheet.create({
   stepText: { fontFamily: fonts.semibold, fontSize: 20, color: colors.bone },
   stepValue: { fontFamily: fonts.semibold, fontSize: 15, color: colors.bone, minWidth: 64, textAlign: 'center' },
   inks: { flexDirection: 'row', gap: 8 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   ink: { flex: 1, alignItems: 'center', gap: 6, paddingVertical: 10, borderRadius: 14, borderWidth: 1, borderColor: colors.borderStrong },
   inkOn: { borderColor: colors.bone, backgroundColor: colors.surfaceAlt },
   swatch: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: colors.bone },

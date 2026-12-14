@@ -1,6 +1,6 @@
 /** Thin client for the Tracery backend (see /server). */
 import { config } from './config';
-import type { Account, LineWeight, PhotoAnalysis, StencilResult, StencilStyle } from './types';
+import type { Account, LineWeight, PhotoAnalysis, StencilResult, StencilStyle, Detail } from './types';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) {
@@ -50,12 +50,13 @@ export const api = {
     form.append('image', photoPart(photoUri));
     return request<PhotoAnalysis>('/v1/analyze', { method: 'POST', body: form });
   },
-  createStencil: (photoUri: string, opts: { style: StencilStyle; weight: LineWeight; portrait: boolean }) => {
+  createStencil: (photoUri: string, opts: { style: StencilStyle; weight: LineWeight; portrait: boolean; detail?: Detail }) => {
     const form = new FormData();
     form.append('image', photoPart(photoUri));
     form.append('style', opts.style);
     form.append('weight', opts.weight);
     form.append('portrait', String(opts.portrait));
+    form.append('detail', opts.detail ?? 'detailed');
     return request<StencilResult>('/v1/stencils', { method: 'POST', body: form });
   },
   /** Clean file for a stencil made during the free trial, once the user is subscribed. */

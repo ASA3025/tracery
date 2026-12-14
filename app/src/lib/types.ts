@@ -2,6 +2,8 @@ import type { PlanId } from './plans';
 
 export type StencilStyle = 'outline' | 'shaded';
 export type LineWeight = 'Fine' | 'Medium' | 'Bold';
+/** Simple: main lines only. Detailed: full shading guides. */
+export type Detail = 'simple' | 'detailed';
 export type Category = 'Flowers' | 'Portraits' | 'Lettering' | 'Geometric' | 'Other';
 /** Which engine drew the stencil. Never shown to users. */
 export type Engine = 'ai' | 'tracer';
@@ -13,6 +15,8 @@ export type Stencil = {
   style: StencilStyle;
   weight: LineWeight;
   portrait: boolean;
+  /** Missing on stencils made before Simple/Detailed existed (they are Detailed). */
+  detail?: Detail;
   createdAt: number;
   /** Local copy of the photo the artist picked. */
   sourceUri: string;

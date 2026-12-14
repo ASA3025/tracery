@@ -27,14 +27,15 @@ export async function trace(photo: Buffer, opts: StencilOptions): Promise<Mask> 
     if (v > 0) hist[Math.min(255, v)]++;
   }
   // Keep the strongest ~8% of edge pixels, but never react to sensor noise.
-  const target = n * KEEP;
+  // Simple keeps only the strongest edges and drops small fragments.
+  const target = n * KEEP * (opts.detail === 'simple' ? 0.55 : 1);
   let acc = 0;
   let t = 255;
   while (t > 1 && acc + hist[t] < target) acc += hist[t--];
   t = Math.max(t, 2);
   let ink = new Uint8Array(n);
   for (let i = 0; i < n; i++) ink[i] = d[i] >= t ? 1 : 0;
-  let mask: Mask = removeSpecks({ data: ink, width: g.width, height: g.height }, Math.max(30, Math.round(n / 20000)));
+  let mask: Mask = removeSpecks({ data: ink, width: g.width, height: g.height }, Math.max(30, Math.round(n / 20000)) * (opts.detail === 'simple' ? 1.5 : 1));
   // Shading only goes near the traced lines, so dark backgrounds (foliage, walls, vignettes) stay paper.
   const nearLines = dilate(mask, Math.round(0.04 * Math.max(g.width, g.height))).data;
 
