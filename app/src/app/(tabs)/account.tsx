@@ -71,7 +71,7 @@ export default function Account() {
       ) : (
         <Card>
           <T.Label>Unlock clean, print-ready stencils</T.Label>
-          <T.Small>Plans from £9.99 a month. Cancel anytime.</T.Small>
+          <T.Small>Plans from £12.99 a month. Cancel anytime.</T.Small>
           <Button title="See plans" onPress={() => router.push('/paywall')} style={{ marginTop: 4 }} />
         </Card>
       )}

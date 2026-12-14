@@ -38,11 +38,11 @@ export default function Welcome() {
         <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
           <T.Label>Plans from</T.Label>
           <Text>
-            <Text style={styles.price}>£9.99</Text>
+            <Text style={styles.price}>£12.99</Text>
             <Text style={styles.per}> / month</Text>
           </Text>
         </View>
-        <T.Small>Starter 25, Pro 100 or Studio 150 AI stencils a month. Cancel anytime.</T.Small>
+        <T.Small>20, 100 or 240 AI stencils a month on Starter, Pro or Studio. Cancel anytime.</T.Small>
         <Pill>Try 3 AI stencils free, no card</Pill>
       </Card>
     </Screen>

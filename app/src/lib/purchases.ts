@@ -88,7 +88,7 @@ async function refreshFromServer(simulate: () => Promise<{ account: Partial<Acco
 export async function subscribe(planId: PlanId) {
   const plan = planById(planId)!;
   if (isDemoMode && !purchasesEnabled) {
-    const pool = plan.monthlyStencils * plan.artists; // Studio: 2 artists × 150 share one pool for now
+    const pool = plan.monthlyStencils * plan.artists; // Studio: 2 artists × 120 share one pool for now
     simulateLocally(() => ({
       plan: planId,
       creditsLeft: pool,
