@@ -185,7 +185,8 @@ export async function judgeStencils(photoJpeg: Buffer, drawings: Buffer[]): Prom
         '(1) nothing important from the photo is missing (every main object, limb, accessory and feature); ' +
         '(2) likeness and correct proportions; (3) nothing invented that is not in the photo; ' +
         '(4) clean, confident linework with readable dotted shading guides or hatching, no grey tones and no messy scribbles. ' +
-        'Then list the important things from the photo that your pick leaves out, if any (ignore the background).',
+        'Then list only MAJOR things your pick leaves out: a whole person, animal or large object that is part of the main subject (for example a held helmet, a second face, an arm). ' +
+        'Ignore the background, small details, text, patches and anything cut off at the photo edge. Usually this list is empty.',
     },
     { inline_data: { mime_type: 'image/jpeg', data: (await small(photoJpeg)).toString('base64') } },
   ];

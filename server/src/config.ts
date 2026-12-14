@@ -20,7 +20,7 @@ export const config = {
     /** AI drawings made per stencil, in parallel; the judge keeps the best. 1 = no judging. */
     candidates: Math.max(1, Math.min(4, Number(env.GEMINI_CANDIDATES ?? 2))),
     /** Vision model that compares candidates against the photo. */
-    judgeModel: env.GEMINI_JUDGE_MODEL ?? 'gemini-flash-latest',
+    judgeModel: env.GEMINI_JUDGE_MODEL ?? 'gemini-flash-lite-latest',
   },
   revenueCat: {
     /** Secret API key (v1) used to re-read a subscriber after purchase. */
