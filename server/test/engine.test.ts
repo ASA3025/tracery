@@ -4,11 +4,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import sharp from 'sharp';
 
-import { cleanAiDrawing, UnusableDrawing } from '../src/engine/postprocess.js';
-import { dilate, inkRatio, maskToPng, removeSpecks } from '../src/engine/raster.js';
+import { stencilPrompt } from '../src/engine/gemini.js';
+import { cleanAiDrawing, openSolidAreas, UnusableDrawing } from '../src/engine/postprocess.js';
+import { dilate, dilateKeepGaps, inkRatio, maskToPng, removeSpecks, type Mask } from '../src/engine/raster.js';
 import { trace } from '../src/engine/tracer.js';
 import { watermark } from '../src/engine/watermark.js';
-import { blankDrawing, sampleDrawing, samplePhoto } from './helpers.js';
+import { blankDrawing, dottedDrawing, sampleDrawing, samplePhoto, solidDrawing } from './helpers.js';
 
 test('tracer draws lines on a photo and leaves flat areas as paper', async () => {
   const mask = await trace(await samplePhoto(), { style: 'outline', weight: 'Medium', portrait: false });
@@ -54,4 +55,67 @@ test('PNG output is black on transparent, and watermarking keeps the size', asyn
   const wmMeta = await sharp(wm).metadata();
   assert.equal(wmMeta.width, meta.width);
   assert.notDeepEqual(wm, png);
+});
+
+test('prompts ask for dotted shading guides (Outline) and hatching instead of solid black (Shaded)', () => {
+  const outline = stencilPrompt({ style: 'outline', weight: 'Medium', portrait: false });
+  const shaded = stencilPrompt({ style: 'shaded', weight: 'Medium', portrait: false });
+  assert.match(outline, /DOTTED lines/);
+  assert.doesNotMatch(outline, /cross-hatching/);
+  assert.match(shaded, /cross-hatching/);
+  assert.match(shaded, /Never fill any area with solid black/);
+});
+
+const countBlobs = (m: Mask) => {
+  // Number of separate ink pieces along the middle row.
+  const y = m.height >> 1;
+  let n = 0;
+  for (let x = 1; x < m.width; x++) if (m.data[y * m.width + x] && !m.data[y * m.width + x - 1]) n++;
+  return n;
+};
+
+test('dotted guides survive clean-up as separate dots at every weight', async () => {
+  const drawing = await dottedDrawing();
+  for (const weight of ['Fine', 'Medium', 'Bold'] as const) {
+    const m = await cleanAiDrawing(drawing, weight);
+    assert.ok(countBlobs(m) >= 30, `${weight}: ${countBlobs(m)} dots left`);
+  }
+});
+
+test('thickening keeps a minimum white gap between close lines', () => {
+  const w = 20;
+  const data = new Uint8Array(w);
+  data[5] = 1;
+  data[11] = 1; // 5 px of paper between them
+  const m = dilateKeepGaps({ data, width: w, height: 1 }, 3, 4);
+  let gap = 0;
+  for (let x = 6; x < 11; x++) gap += m.data[x] ? 0 : 1;
+  assert.ok(gap >= 4, `gap ${gap}`);
+  assert.equal(m.data[2], 1, 'grows freely on the open side');
+});
+
+test('solid black areas become hatching (Shaded) or an outline (Outline); small dots stay solid', async () => {
+  const drawing = await solidDrawing();
+  const shaded = await cleanAiDrawing(drawing, 'Medium', 'shaded');
+  const outline = await cleanAiDrawing(drawing, 'Medium', 'outline');
+  const centre = (m: Mask) => {
+    // Ink share in a 100 px box in the middle of the big disc.
+    let ink = 0;
+    const cx = m.width >> 1;
+    const cy = m.height >> 1;
+    for (let y = cy - 50; y < cy + 50; y++) for (let x = cx - 50; x < cx + 50; x++) ink += m.data[y * m.width + x];
+    return ink / 10000;
+  };
+  assert.ok(centre(shaded) > 0.2 && centre(shaded) < 0.7, `shaded centre ${centre(shaded)}`);
+  assert.ok(centre(outline) < 0.02, `outline centre ${centre(outline)}`);
+  // A pupil-sized dot stays solid; a big disc is opened up.
+  const w = 1000;
+  const data = new Uint8Array(w * w);
+  for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
+    if ((x - 100) ** 2 + (y - 100) ** 2 <= 100) data[y * w + x] = 1;
+    if ((x - 500) ** 2 + (y - 500) ** 2 <= 150 ** 2) data[y * w + x] = 1;
+  }
+  const { mask } = openSolidAreas({ data, width: w, height: w }, 'outline');
+  assert.equal(mask.data[100 * w + 100], 1, 'pupil kept');
+  assert.equal(mask.data[500 * w + 500], 0, 'big disc opened');
 });

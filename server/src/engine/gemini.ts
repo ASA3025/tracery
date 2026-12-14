@@ -27,24 +27,40 @@ function closestRatio(w: number, h: number) {
   return best;
 }
 
+/**
+ * Prompts follow how working artists hand-draw stencils: thin solid lines for
+ * contours and features, plus either dotted shading guides (Outline) or
+ * pen-and-ink hatching (Shaded). Never solid black: it clogs on thermal paper
+ * and postprocess.ts converts any that slips through.
+ */
 export function stencilPrompt(opts: StencilOptions): string {
   const lines = [
-    'Turn this photo into a tattoo stencil: a clean line drawing that a tattoo artist can print on thermal transfer paper.',
-    'Pure black lines on a pure white background. No colour, no grey fills, no gradients, no text, no signature, no border.',
+    'Turn this photo into a professional tattoo stencil, drawn the way tattoo artists hand-draw stencils for thermal transfer paper.',
+    'Pure black ink on a pure white background. No colour, no grey, no gradients, no text, no signature, no border.',
     'Trace only the main subject and remove the background completely.',
-    'Keep the exact proportions, pose and composition of the subject. Do not add, invent or stylise details.',
-    'Use confident, continuous lines of even weight. Close outer contours so the shape reads clearly.',
+    'Keep the exact proportions, pose, likeness and composition of the subject. Do not add, invent or stylise details.',
   ];
   if (opts.portrait) {
     lines.push(
       'This is a portrait. Keep the likeness exactly: eye shape, pupils and highlights, brows, nose, lips and face outline.',
-      'For hair or fur, draw the main flow with a few directional strands instead of filling it in.',
+      'For hair or fur, draw the main flow with directional strands instead of filling it in.',
     );
   }
   if (opts.style === 'shaded') {
-    lines.push('Show shadows with line hatching and stipple dots only, in the darkest areas. Never use solid black or grey areas except pupils.');
+    lines.push(
+      'Draw thin, crisp, even-weight SOLID lines for contours and main feature edges.',
+      'Render every shadow and dark area with fine parallel hatching lines that follow the form, adding cross-hatching in the darkest areas, like a pen-and-ink engraving.',
+      'Always leave white paper visible between hatch lines. Never fill any area with solid black, even dark objects, black fur or black patterns: draw them as dense cross-hatching instead. Only the pupils may be solid.',
+      'Mark the edges of highlights and light zones with dotted lines made of small separate dots.',
+      'If the subject is flat graphic art such as lettering, a logo or a geometric pattern, draw it as clean solid outlines only.',
+    );
   } else {
-    lines.push('Outline style: contours and essential inner detail lines only, no shading at all.');
+    lines.push(
+      'No fills and no hatching. Use two kinds of line.',
+      'SOLID lines: thin, crisp and even in weight, for the outer contour, every main feature edge, and important inner detail such as eyes, lips, hair or fur flow strands, markings and folds.',
+      'DOTTED lines: rows of small, evenly spaced, clearly separated round dots that show the artist where shading goes. Use them sparingly and only for the edges of shadow shapes, the borders between light and dark zones, and the outline of markings or patches that will be shaded. Never use dotted lines for something that should be a solid outline.',
+      'If the subject is flat graphic art such as lettering, a logo or a geometric pattern, use solid lines only, and keep any solid dots in the design as solid dots.',
+    );
   }
   return lines.join(' ');
 }

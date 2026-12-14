@@ -138,3 +138,109 @@ export async function resizeMask(m: Mask, side: number): Promise<Mask> {
   for (let i = 0; i < out.length; i++) out[i] = data[i] < 128 ? 1 : 0;
   return { data: out, width: info.width, height: info.height };
 }
+
+/** Shrinks ink by `r` pixels (the inverse of dilate). */
+export function erode(m: Mask, r: number): Mask {
+  if (r <= 0) return m;
+  const inv = new Uint8Array(m.data.length);
+  for (let i = 0; i < inv.length; i++) inv[i] = m.data[i] ? 0 : 1;
+  const grown = dilate({ data: inv, width: m.width, height: m.height }, r).data;
+  for (let i = 0; i < inv.length; i++) inv[i] = grown[i] ? 0 : 1;
+  return { data: inv, width: m.width, height: m.height };
+}
+
+/**
+ * Thickens lines by up to `r` px but never lets a white gap shrink below
+ * `minGap` px, so dotted guides stay dots and hatching stays open instead of
+ * clogging into solid black. Runs one row pass then one column pass.
+ */
+export function dilateKeepGaps(m: Mask, r: number, minGap: number): Mask {
+  if (r <= 0) return m;
+  const { width: w, height: h } = m;
+  const pass = (src: Uint8Array, len: number, lines: number, at: (line: number, k: number) => number) => {
+    const out = new Uint8Array(src);
+    for (let l = 0; l < lines; l++) {
+      let k = 0;
+      while (k < len) {
+        if (src[at(l, k)]) { k++; continue; }
+        const s = k;
+        while (k < len && !src[at(l, k)]) k++;
+        const runLen = k - s;
+        const inkBefore = s > 0;
+        const inkAfter = k < len;
+        // Each side may grow into this white run, as long as minGap stays white between them.
+        const sides = (inkBefore ? 1 : 0) + (inkAfter ? 1 : 0);
+        if (!sides) continue;
+        // A run open to the image edge has nothing to merge with, so it can take the full growth.
+        const g = sides === 1 ? Math.min(r, runLen) : Math.min(r, Math.max(0, Math.floor((runLen - minGap) / 2)));
+        for (let i = 0; i < g; i++) {
+          if (inkBefore) out[at(l, s + i)] = 1;
+          if (inkAfter) out[at(l, k - 1 - i)] = 1;
+        }
+      }
+    }
+    return out;
+  };
+  const rows = pass(m.data, w, h, (y, x) => y * w + x);
+  const cols = pass(rows, h, w, (x, y) => y * w + x);
+  return { data: cols, width: w, height: h };
+}
+
+/** Ink pixels of `m` connected (8-way) to any seed pixel. */
+export function reconstruct(m: Mask, seed: Mask): Mask {
+  const { width: w, height: h, data } = m;
+  const out = new Uint8Array(w * h);
+  const stack = new Int32Array(w * h);
+  let sp = 0;
+  for (let i = 0; i < w * h; i++) if (seed.data[i] && data[i] && !out[i]) { out[i] = 1; stack[sp++] = i; }
+  while (sp) {
+    const p = stack[--sp];
+    const x = p % w;
+    const y = (p / w) | 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      const yy = y + dy;
+      if (yy < 0 || yy >= h) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx;
+        if (xx < 0 || xx >= w) continue;
+        const q = yy * w + xx;
+        if (data[q] && !out[q]) { out[q] = 1; stack[sp++] = q; }
+      }
+    }
+  }
+  return { data: out, width: w, height: h };
+}
+
+/** Labels 8-connected ink components; returns per-pixel labels (0 = paper) and sizes. */
+export function labelComponents(m: Mask): { labels: Int32Array; sizes: number[] } {
+  const { width: w, height: h, data } = m;
+  const labels = new Int32Array(w * h);
+  const sizes = [0];
+  const stack = new Int32Array(w * h);
+  for (let start = 0; start < w * h; start++) {
+    if (!data[start] || labels[start]) continue;
+    const id = sizes.length;
+    let n = 0;
+    let sp = 0;
+    stack[sp++] = start;
+    labels[start] = id;
+    while (sp) {
+      const p = stack[--sp];
+      n++;
+      const x = p % w;
+      const y = (p / w) | 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= h) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= w) continue;
+          const q = yy * w + xx;
+          if (data[q] && !labels[q]) { labels[q] = id; stack[sp++] = q; }
+        }
+      }
+    }
+    sizes.push(n);
+  }
+  return { labels, sizes };
+}

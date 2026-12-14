@@ -22,7 +22,7 @@ export async function makeStencilImage(photo: Buffer, opts: StencilOptions, useA
   if (useAi && aiConfigured()) {
     try {
       const drawing = await draw(photo, opts);
-      const mask = await cleanAiDrawing(drawing, opts.weight);
+      const mask = await cleanAiDrawing(drawing, opts.weight, opts.style);
       return { png: await maskToPng(mask), width: mask.width, height: mask.height, engine: 'ai' };
     } catch (e) {
       if (!(e instanceof AiRefused || e instanceof AiFailed || e instanceof UnusableDrawing || (e as Error).name === 'TimeoutError')) throw e;

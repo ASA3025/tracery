@@ -33,3 +33,24 @@ export async function sampleDrawing(): Promise<Buffer> {
 }
 
 export const blankDrawing = () => sharp({ create: { width: 512, height: 512, channels: 3, background: '#fff' } }).png().toBuffer();
+
+/** A dotted guide line: 40 small dots in a row, like a pro stencil's shading guide. */
+export async function dottedDrawing(): Promise<Buffer> {
+  const dots = Array.from({ length: 40 }, (_, i) => `<circle cx="${100 + i * 20}" cy="384" r="3" fill="#000"/>`).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="768">
+    <rect width="1024" height="768" fill="#fff"/>
+    <rect x="80" y="100" width="860" height="568" fill="none" stroke="#000" stroke-width="3"/>${dots}
+  </svg>`;
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}
+
+/** An AI answer that left a big solid black area (a helmet visor) and a small solid pupil. */
+export async function solidDrawing(): Promise<Buffer> {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="768">
+    <rect width="1024" height="768" fill="#fff"/>
+    <rect x="40" y="40" width="944" height="688" fill="none" stroke="#000" stroke-width="3"/>
+    <circle cx="512" cy="384" r="200" fill="#000"/>
+    <circle cx="120" cy="120" r="8" fill="#000"/>
+  </svg>`;
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}
