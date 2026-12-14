@@ -25,10 +25,10 @@ server to fake purchases. Production refuses to start with it on.
 2. App Store Connect → new app, bundle id **`com.gettracery.app`**, name Tracery.
 3. Enable **Sign in with Apple** on the bundle id.
 4. Create the subscriptions in one subscription group "Tracery":
-   - `tracery_starter_monthly` £9.99/month
-   - `tracery_pro_monthly` £22.99/month
-   - `tracery_studio_monthly` £54.99/month
-   and a consumable `tracery_topup_10` at £3.99.
+   - `tracery_starter_monthly` £12.99/month (20 AI stencils)
+   - `tracery_pro_monthly` £26.99/month (100)
+   - `tracery_studio_monthly` £62.99/month (2 artists x 120 = 240)
+   and a consumable `tracery_topup_10` at £4.99 (10 stencils).
 5. Make an App Store Connect API key (In-App Purchase type) for RevenueCat.
 
 ## 4. Google Play Console ($25 once)
@@ -58,4 +58,4 @@ Both stores require a privacy policy URL. Change the links with the `EXPO_PUBLIC
 ## Later
 - **Google sign-in**: needs a Google OAuth client (iOS, Android, web) and `@react-native-google-signin/google-signin`;
   server side is already done (`GOOGLE_CLIENT_IDS`).
-- **Studio seats**: Studio currently shares 300 AI stencils on one login; invite a second artist later.
+- **Studio seats**: Studio currently shares 240 AI stencils on one login; invite a second artist later.

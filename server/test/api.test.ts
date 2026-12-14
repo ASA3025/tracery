@@ -114,19 +114,19 @@ test('RevenueCat webhooks: purchase, top-up once, renewal resets, expiry ends', 
   assert.equal((await hook({ id: 'x', type: 'TEST', app_user_id: account.userId }, 'Bearer wrong')).status, 401);
 
   await hook({ id: 'e1', type: 'INITIAL_PURCHASE', app_user_id: account.userId, product_id: 'tracery_starter_monthly', expiration_at_ms: Date.now() + 30 * 864e5 });
-  assert.equal((await me()).creditsLeft, 25);
+  assert.equal((await me()).creditsLeft, 20);
 
   await makeStencil(token);
-  assert.equal((await me()).creditsLeft, 24);
+  assert.equal((await me()).creditsLeft, 19);
 
   const topup = { id: 'e2', type: 'NON_RENEWING_PURCHASE', app_user_id: account.userId, product_id: 'tracery_topup_10', transaction_id: 'tx1' };
   await hook(topup);
   await hook(topup); // duplicate delivery
   await hook({ ...topup, id: 'e2b' }); // same store transaction, new event id
-  assert.equal((await me()).creditsLeft, 34);
+  assert.equal((await me()).creditsLeft, 29);
 
   await hook({ id: 'e3', type: 'RENEWAL', app_user_id: account.userId, product_id: 'tracery_starter_monthly' });
-  assert.equal((await me()).creditsLeft, 25);
+  assert.equal((await me()).creditsLeft, 20);
 
   await hook({ id: 'e4', type: 'PRODUCT_CHANGE', app_user_id: account.userId, product_id: 'tracery_starter_monthly', new_product_id: 'tracery_pro_monthly' });
   assert.equal((await me()).plan, 'pro');
