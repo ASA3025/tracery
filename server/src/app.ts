@@ -145,6 +145,7 @@ export function createApp(deps: AppDeps = {}) {
     const result = await makeStencilImage(read.photo, { style, weight, portrait }, canUseAi(user), draw);
     if (result.engine === 'ai') user = chargeAi(user);
     if (result.fallbackReason) log('tracer fallback', { user: user.id, reason: result.fallbackReason });
+    if (result.drawings) log('ai stencil', { user: user.id, drawings: result.drawings });
 
     const id = newId('stn');
     stencils.insert({ id, user_id: user.id, engine: result.engine, style, weight, portrait: portrait ? 1 : 0, width: result.width, height: result.height });

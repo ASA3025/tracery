@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import sharp from 'sharp';
 
 import { stencilPrompt } from '../src/engine/gemini.js';
-import { makeStencilImage } from '../src/engine/index.js';
+import { bestDrawing, makeStencilImage } from '../src/engine/index.js';
 import { boldenDots, cleanAiDrawing, greyShare, openSolidAreas, UnusableDrawing } from '../src/engine/postprocess.js';
 import { dilate, dilateKeepGaps, inkRatio, maskToPng, removeSpecks, type Mask } from '../src/engine/raster.js';
 import { trace } from '../src/engine/tracer.js';
@@ -142,4 +142,33 @@ test('dots grow one extra step, lines do not', () => {
   const out = boldenDots({ data, width: w, height: w });
   assert.equal(out.data[30 * w + 9], 1, 'dot grew');
   assert.equal(out.data[30 * w + 39], 0, 'line unchanged');
+});
+
+test('several drawings: the judge picks one, a missing object triggers one more drawing, a judge failure is harmless', async () => {
+  const photo = await samplePhoto();
+  const opts = { style: 'outline', weight: 'Medium', portrait: false } as const;
+  const drawings = [await sampleDrawing(), await dottedDrawing(), await sampleDrawing()];
+  let calls = 0;
+  const draw = async () => drawings[calls++ % 3];
+
+  let judged: number[] = [];
+  const r1 = await bestDrawing(photo, opts, draw, async (_p, ds) => (judged.push(ds.length), { best: 1, missing: [] }), 2);
+  assert.equal(calls, 2);
+  assert.deepEqual(judged, [2]);
+  assert.equal(r1.png, drawings[1]);
+
+  calls = 0;
+  judged = [];
+  await bestDrawing(photo, opts, draw, async (_p, ds) => (judged.push(ds.length), { best: 0, missing: judged.length === 1 ? ['helmet'] : [] }), 2);
+  assert.equal(calls, 3, 'one extra drawing when the pick leaves something out');
+  assert.deepEqual(judged, [2, 3]);
+
+  calls = 0;
+  const r3 = await bestDrawing(photo, opts, draw, async () => { throw new Error('judge down'); }, 2);
+  assert.equal(r3.png, drawings[0]);
+
+  calls = 0;
+  const grey = await greyDrawing();
+  const r4 = await bestDrawing(photo, opts, async () => (calls++ === 0 ? grey : drawings[0]), async () => ({ best: 0, missing: [] }), 2);
+  assert.equal(r4.png, drawings[0], 'grey drawings never win over clean ones');
 });

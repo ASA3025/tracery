@@ -5,33 +5,85 @@
  */
 import sharp from 'sharp';
 
-import { AiFailed, AiRefused, aiConfigured, drawStencil } from './gemini.js';
+import { config } from '../config.js';
+import { AiFailed, AiRefused, aiConfigured, drawStencil, judgeStencils } from './gemini.js';
 import { cleanAiDrawing, greyShare, UnusableDrawing } from './postprocess.js';
 import { maskToPng } from './raster.js';
 import { trace } from './tracer.js';
 import type { StencilOptions } from './types.js';
 
-/** Grey-tone share above which an AI drawing is redrawn once (clean drawings score under 0.005). */
-const GREY_RETRY = 0.02;
-
-export type EngineResult = { png: Buffer; width: number; height: number; engine: 'ai' | 'tracer'; fallbackReason?: string };
+export type EngineResult = {
+  png: Buffer;
+  width: number;
+  height: number;
+  engine: 'ai' | 'tracer';
+  fallbackReason?: string;
+  /** AI drawings made for this stencil (for cost tracking). */
+  drawings?: number;
+};
 
 /** Normalises any upload (HEIC/PNG/rotated JPEG) to an upright sRGB JPEG for the model. */
 export const normalisePhoto = (input: Buffer) =>
   sharp(input).rotate().flatten({ background: '#ffffff' }).resize(2048, 2048, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer();
 
-export async function makeStencilImage(photo: Buffer, opts: StencilOptions, useAi: boolean, draw = drawStencil): Promise<EngineResult> {
+/** Grey-tone share above which an AI drawing counts as shaded rather than drawn (clean drawings score under 0.005). */
+const GREY_LIMIT = 0.02;
+
+export type Judge = typeof judgeStencils;
+type Candidate = { png: Buffer; grey: number };
+
+/**
+ * Makes `n` drawings in parallel and keeps the best: drawings shaded in grey
+ * are dropped, then a vision model picks the most faithful, cleanest one. If
+ * its pick still leaves something important out (or every drawing is grey),
+ * one more drawing is made and judged with the rest. Judging problems never
+ * fail the stencil: the cleanest drawing is used instead.
+ */
+export async function bestDrawing(photo: Buffer, opts: StencilOptions, draw: typeof drawStencil, judge: Judge, n: number): Promise<{ png: Buffer; drawings: number }> {
+  const make = async (k: number) => {
+    const settled = await Promise.allSettled(Array.from({ length: k }, () => draw(photo, opts)));
+    const ok: Candidate[] = [];
+    for (const r of settled) if (r.status === 'fulfilled') ok.push({ png: r.value, grey: await greyShare(r.value) });
+    if (!ok.length) throw (settled[0] as PromiseRejectedResult).reason;
+    return ok;
+  };
+  const pick = async (all: Candidate[]): Promise<{ c: Candidate; missing: string[] }> => {
+    const clean = all.filter((c) => c.grey <= GREY_LIMIT);
+    const pool = clean.length ? clean : [...all].sort((a, b) => a.grey - b.grey).slice(0, 1);
+    if (pool.length === 1) return { c: pool[0], missing: [] };
+    try {
+      const v = await judge(photo, pool.map((c) => c.png));
+      return { c: pool[v.best], missing: v.missing };
+    } catch {
+      return { c: pool[0], missing: [] };
+    }
+  };
+  let all = await make(n);
+  let { c, missing } = await pick(all);
+  if (missing.length || c.grey > GREY_LIMIT) {
+    const extra = await make(1).catch(() => [] as Candidate[]);
+    if (extra.length) {
+      all = [...all, ...extra];
+      ({ c } = await pick(all));
+    }
+  }
+  return { png: c.png, drawings: all.length };
+}
+
+export async function makeStencilImage(
+  photo: Buffer,
+  opts: StencilOptions,
+  useAi: boolean,
+  draw = drawStencil,
+  judge: Judge = judgeStencils,
+  candidates = config.gemini.candidates,
+): Promise<EngineResult> {
   let fallbackReason: string | undefined;
   if (useAi && aiConfigured()) {
     try {
-      let drawing = await draw(photo, opts);
-      // Now and then the model shades dark subjects with grey instead of lines. One retry fixes it most of the time.
-      if ((await greyShare(drawing)) > GREY_RETRY) {
-        const second = await draw(photo, opts).catch(() => null);
-        if (second && (await greyShare(second)) < (await greyShare(drawing))) drawing = second;
-      }
-      const mask = await cleanAiDrawing(drawing, opts.weight, opts.style);
-      return { png: await maskToPng(mask), width: mask.width, height: mask.height, engine: 'ai' };
+      const { png, drawings } = await bestDrawing(photo, opts, draw, judge, candidates);
+      const mask = await cleanAiDrawing(png, opts.weight, opts.style);
+      return { png: await maskToPng(mask), width: mask.width, height: mask.height, engine: 'ai', drawings };
     } catch (e) {
       if (!(e instanceof AiRefused || e instanceof AiFailed || e instanceof UnusableDrawing || (e as Error).name === 'TimeoutError')) throw e;
       fallbackReason = `${(e as Error).constructor.name}: ${(e as Error).message}`;

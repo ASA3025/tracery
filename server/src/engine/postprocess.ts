@@ -33,7 +33,7 @@ export class UnusableDrawing extends Error {}
  * where the model shaded with grey gradients scores well above 0.02.
  */
 export async function greyShare(png: Buffer): Promise<number> {
-  const g = await toGray(png, 800, false);
+  const g = await toGray(png, 2048, false); // full size: fine hatching blurs into grey when shrunk
   const dark = new Uint8Array(g.data.length);
   for (let i = 0; i < dark.length; i++) dark[i] = g.data[i] < 70 ? 1 : 0;
   const nearDark = dilate({ data: dark, width: g.width, height: g.height }, 1).data;
