@@ -11,7 +11,7 @@ import { config, isDemoMode } from './config';
 import { loadImage, traceImage, watermark } from './engine/onDevice';
 import { copyInto, writeBase64 } from './files';
 import { isSubscribed, useStore } from './store';
-import type { Category, LineWeight, PhotoAnalysis, Stencil, StencilResult, StencilStyle } from './types';
+import type { Category, LineWeight, PhotoAnalysis, Stencil, StencilResult, StencilStyle, Detail } from './types';
 
 import { newId } from './id';
 
@@ -39,6 +39,7 @@ type MakeOptions = {
   style: StencilStyle;
   weight: LineWeight;
   portrait: boolean;
+  detail: Detail;
   subject: string | null;
   category: Category;
 };
@@ -107,6 +108,7 @@ export async function makeStencil(opts: MakeOptions): Promise<Stencil> {
     style: opts.style,
     weight: opts.weight,
     portrait: opts.portrait,
+    detail: opts.detail,
     createdAt: Date.now(),
     sourceUri,
     previewUri,

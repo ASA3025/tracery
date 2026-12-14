@@ -1,4 +1,4 @@
-import { BlendColor, BlendMode, Canvas, Group, Image as SkImageView, ImageFormat, Path, Skia, useImage, type SkImage, type SkPath } from '@shopify/react-native-skia';
+import { BlendColor, BlendMode, Canvas, Group, Image as SkImageView, ImageFormat, Morphology, Path, Skia, useImage, type SkImage, type SkPath } from '@shopify/react-native-skia';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -6,12 +6,17 @@ import Slider from '@/components/Slider';
 import { GestureDetector, usePanGesture, usePinchGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
 
 import { Icon } from '@/components/Icon';
-import { Button, IconButton, Screen, TopBar } from '@/components/ui';
+import { Button, IconButton, Screen, Segmented, TopBar } from '@/components/ui';
 import { writeBase64 } from '@/lib/files';
 import { useStencil, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 
 type Tool = 'erase' | 'pen';
+/** Line weight change without making a new stencil: −1 thinner … +2 bolder. */
+type Weight = '-1' | '0' | '1' | '2';
+const WEIGHT_LABELS: Record<Weight, string> = { '-1': 'Thinner', '0': 'As drawn', '1': 'Thicker', '2': 'Bolder' };
+/** Pixels of growth per step, scaled so a step looks the same at any file size (about 0.1 mm at 15 cm wide). */
+const weightPx = (w: Weight, image: SkImage) => Number(w) * Math.max(1, image.width() / 1600);
 type Stroke = { tool: Tool; width: number; points: { x: number; y: number }[] };
 
 const toPath = (pts: Stroke['points']): SkPath => {
@@ -34,6 +39,7 @@ export default function TouchUp() {
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [zoom, setZoom] = useState(1);
   const [saving, setSaving] = useState(false);
+  const [weight, setWeight] = useState<Weight>('0');
   const zoomStart = useRef(1);
   const current = useRef<Stroke | null>(null);
   const [, force] = useState(0);
@@ -85,10 +91,10 @@ export default function TouchUp() {
 
   const save = async () => {
     if (!image) return;
-    if (!strokes.length) return router.back();
+    if (!strokes.length && weight === '0') return router.back();
     setSaving(true);
     try {
-      const png = render(image, strokes);
+      const png = render(image, strokes, weightPx(weight, image));
       updateStencil(s.id, { cleanUri: writeBase64(s.id, 'clean.png', png) });
       router.back();
     } catch (e) {
@@ -99,7 +105,7 @@ export default function TouchUp() {
   };
 
   const cancel = () => {
-    if (!strokes.length) return router.back();
+    if (!strokes.length && weight === '0') return router.back();
     Alert.alert('Discard your changes?', undefined, [
       { text: 'Keep editing', style: 'cancel' },
       { text: 'Discard', style: 'destructive', onPress: () => router.back() },
@@ -122,6 +128,7 @@ export default function TouchUp() {
               <Group transform={[{ translateX: fit.x }, { translateY: fit.y }, { scale: fit.scale }]} layer>
                 <SkImageView image={image} x={0} y={0} width={image.width()} height={image.height()}>
                   <BlendColor color={colors.line} mode="srcIn" />
+                  {weight !== '0' ? <Morphology operator={Number(weight) > 0 ? 'dilate' : 'erode'} radius={Math.abs(weightPx(weight, image))} /> : null}
                 </SkImageView>
                 {all.map((st, i) => (
                   <Path
@@ -142,6 +149,7 @@ export default function TouchUp() {
         </View>
       </GestureDetector>
       <View style={styles.panel}>
+        <Segmented<Weight> options={['-1', '0', '1', '2']} labels={WEIGHT_LABELS} value={weight} onChange={setWeight} />
         <View style={styles.sizeRow}>
           <Text style={styles.sizeLabel}>{tool === 'erase' ? 'Eraser' : 'Pen'} size</Text>
           <Text style={styles.sizeValue}>{size} px</Text>
@@ -171,14 +179,16 @@ export default function TouchUp() {
 }
 
 /** Bakes the edits into a full-resolution black-on-transparent PNG. */
-function render(image: SkImage, strokes: Stroke[]): string {
+function render(image: SkImage, strokes: Stroke[], grow: number): string {
   const w = image.width();
   const h = image.height();
   const surface = Skia.Surface.MakeOffscreen(w, h) ?? Skia.Surface.Make(w, h);
   if (!surface) throw new Error('Could not create image');
   const canvas = surface.getCanvas();
   canvas.clear(Skia.Color('transparent'));
-  canvas.drawImage(image, 0, 0);
+  const base = Skia.Paint();
+  if (grow) base.setImageFilter(grow > 0 ? Skia.ImageFilter.MakeDilate(grow, grow, null) : Skia.ImageFilter.MakeErode(-grow, -grow, null));
+  canvas.drawImage(image, 0, 0, base);
   for (const st of strokes) {
     const paint = Skia.Paint();
     paint.setStyle(1);

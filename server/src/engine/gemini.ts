@@ -44,10 +44,18 @@ export function stencilPrompt(opts: StencilOptions): string {
     lines.push(
       'This is a portrait. Keep the likeness exactly: eye shape, pupils and highlights, brows, nose, lips and face outline.',
       'For hair or fur, draw the main flow with directional strands instead of filling it in.',
-      'Hair, beards and fur need the finest work: many thin, delicate solid strands that follow the flow, grouped into locks, thinner than the face outline, with fine dashed lines between the locks marking the darker shading. Keep strands long and flowing, never scribbled.',
+      opts.detail === 'simple'
+        ? 'Draw hair, beards and fur as a few long, flowing locks with a handful of strands each, not every strand.'
+        : 'Hair, beards and fur need the finest work: many thin, delicate solid strands that follow the flow, grouped into locks, thinner than the face outline, with fine dashed lines between the locks marking the darker shading. Keep strands long and flowing, never scribbled.',
     );
   }
-  if (opts.style === 'shaded') {
+  if (opts.style === 'shaded' && opts.detail === 'simple') {
+    lines.push(
+      'Make a SIMPLE shaded stencil that is quick to line: thin, crisp, even-weight solid lines for the outer contour and only the main inner shapes. Leave out small texture, tiny markings and minor folds.',
+      'Hatch only the two or three deepest shadow areas with light, well-spaced parallel strokes that follow the form. Everything else stays white paper.',
+      'Never fill any area with solid black; draw dark areas as light hatching with white gaps. Only the pupils may be solid.',
+    );
+  } else if (opts.style === 'shaded') {
     lines.push(
       'Draw thin, crisp, even-weight SOLID lines for contours and main feature edges.',
       'Render shadows with very fine, light, airy hatching: thin parallel strokes that curve with the form, spaced well apart in mid-tones and closer together only in the deepest shadows, with cross-hatching kept for the very darkest spots.',
@@ -55,6 +63,14 @@ export function stencilPrompt(opts: StencilOptions): string {
       'Never fill any area with solid black, even dark objects, black fur or black patterns: draw them as hatching with white gaps instead. Only the pupils may be solid. Leave highlights completely empty.',
       'Mark the edges of highlights and light zones with dotted lines made of small separate dots.',
       'If the subject is flat graphic art such as lettering, a logo or a geometric pattern, draw it as clean solid outlines only.',
+    );
+  } else if (opts.detail === 'simple') {
+    lines.push(
+      'No fills and no hatching.',
+      'Make a SIMPLE stencil that is quick to line on skin, like a clean flash outline: thin, crisp, even-weight solid lines for the outer contour and only the main inner shapes that define the design.',
+      'Use roughly a third as many lines as a detailed stencil. Leave out small texture, tiny markings, minor folds, background and decoration.',
+      'Add only a few dotted lines, made of small separate round dots, inside the subject along the two or three biggest shadow shapes. Never put dotted lines outside the subject’s outline, and no dotted texture anywhere else.',
+      'Keep plenty of white paper between lines. Draw only the main subject, nothing next to it.',
     );
   } else {
     lines.push(

@@ -8,7 +8,7 @@ import { newId, stencils, users, type User } from './db.js';
 import { drawStencil } from './engine/gemini.js';
 import { analyzePhoto, aiConfigured } from './engine/gemini.js';
 import { makeStencilImage, normalisePhoto } from './engine/index.js';
-import type { LineWeight, StencilStyle } from './engine/types.js';
+import type { Detail, LineWeight, StencilStyle } from './engine/types.js';
 import { watermark } from './engine/watermark.js';
 import { PLANS, TOP_UP, type PlanId } from './plans.js';
 import { handleRevenueCatEvent, syncFromRevenueCat } from './revenuecat.js';
@@ -141,8 +141,9 @@ export function createApp(deps: AppDeps = {}) {
     const style: StencilStyle = read.form.style === 'shaded' ? 'shaded' : 'outline';
     const weight: LineWeight = read.form.weight === 'Fine' || read.form.weight === 'Bold' ? read.form.weight : 'Medium';
     const portrait = read.form.portrait === 'true';
+    const detail: Detail = read.form.detail === 'simple' ? 'simple' : 'detailed';
 
-    const result = await makeStencilImage(read.photo, { style, weight, portrait }, canUseAi(user), draw);
+    const result = await makeStencilImage(read.photo, { style, weight, portrait, detail }, canUseAi(user), draw);
     if (result.engine === 'ai') user = chargeAi(user);
     if (result.fallbackReason) log('tracer fallback', { user: user.id, reason: result.fallbackReason });
     if (result.drawings) log('ai stencil', { user: user.id, drawings: result.drawings });

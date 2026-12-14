@@ -7,7 +7,7 @@ import { Button, Chip, IconButton, Pill, Screen, T, TopBar } from '@/components/
 import { useDraft } from '@/lib/draft';
 import { unlockStencil } from '@/lib/stencils';
 import { aiStencilsLeft, isSubscribed, useStencil, useStore } from '@/lib/store';
-import type { StencilStyle } from '@/lib/types';
+import type { Detail, StencilStyle } from '@/lib/types';
 
 export default function Preview() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -19,13 +19,15 @@ export default function Preview() {
 
   const subscribed = isSubscribed(account);
 
-  const tryStyle = (style: StencilStyle) => {
-    if (style === s.style) return;
+  const detail: Detail = s.detail ?? 'detailed';
+  const tryStyle = (style: StencilStyle, nextDetail: Detail = detail) => {
+    if (style === s.style && nextDetail === detail) return;
     useDraft.getState().set({
       photoUri: s.sourceUri,
       style,
       weight: s.weight,
       portrait: s.portrait,
+      detail: nextDetail,
       subject: s.name.split(',')[0] ?? null,
       category: s.category,
       analyzed: true,
@@ -56,15 +58,21 @@ export default function Preview() {
       scroll
       footer={
         s.unlocked ? (
+          <>
+          <Button variant="secondary" title="Try on skin" onPress={() => router.push(`/stencil/${s.id}/skin`)} />
           <View style={styles.actions}>
             <Button variant="secondary" title="Touch up" onPress={() => router.push(`/stencil/${s.id}/touch-up`)} style={{ flex: 1 }} />
             <Button title="Print & export" onPress={() => router.push(`/stencil/${s.id}/print`)} style={{ flex: 1.3 }} />
           </View>
+          </>
         ) : (
+          <>
+          <Button variant="secondary" title="Try on skin" onPress={() => router.push(`/stencil/${s.id}/skin`)} />
           <View style={styles.actions}>
             <Button variant="secondary" title="Touch up" onPress={() => router.push({ pathname: '/paywall', params: { unlock: s.id } })} style={{ flex: 1 }} />
             <Button title="Unlock clean file" loading={busy} onPress={unlock} style={{ flex: 1.3 }} />
           </View>
+          </>
         )
       }
     >
@@ -75,10 +83,11 @@ export default function Preview() {
       />
       <BeforeAfter photoUri={s.sourceUri} stencilUri={s.cleanUri ?? s.previewUri} height={400} />
       <View style={styles.row}>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, flex: 1 }}>
           {(['outline', 'shaded'] as const).map((st) => (
             <Chip key={st} label={st === 'outline' ? 'Outline' : 'Shaded'} on={s.style === st} onPress={() => tryStyle(st)} />
           ))}
+          <Chip label={detail === 'simple' ? 'Try Detailed' : 'Try Simple'} on={false} onPress={() => tryStyle(s.style, detail === 'simple' ? 'detailed' : 'simple')} />
         </View>
         {!subscribed ? <Pill tone="muted">{aiStencilsLeft(account)} free left</Pill> : null}
       </View>

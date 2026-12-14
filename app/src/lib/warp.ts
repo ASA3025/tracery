@@ -1,0 +1,95 @@
+/**
+ * Bend-to-body maths. A 4×4 grid of handles the artist drags (stored as
+ * offsets in 0–1 units of the stencil), plus a taper for limbs that narrow
+ * (forearm to wrist, calf to ankle). A smooth Catmull-Rom surface runs
+ * through the handles, so the design bends without kinks.
+ *
+ * The curve setting is separate and only used for the skin preview: it shows
+ * how a flat stencil looks wrapped round an arm or leg.
+ */
+
+export type Pt = { x: number; y: number };
+
+export const GRID = 4;
+
+export type Bend = {
+  /** GRID×GRID offsets, row by row, in stencil units (1 = full width/height). */
+  handles: Pt[];
+  /** −1 to 1: positive narrows the bottom, negative narrows the top. */
+  taper: number;
+};
+
+export const flatBend = (): Bend => ({ handles: Array.from({ length: GRID * GRID }, () => ({ x: 0, y: 0 })), taper: 0 });
+
+export const isFlat = (b: Bend | null | undefined) =>
+  !b || (Math.abs(b.taper) < 1e-3 && b.handles.every((h) => Math.abs(h.x) < 1e-4 && Math.abs(h.y) < 1e-4));
+
+/** Resting position of handle (i, j), in 0–1 units. */
+export const restHandle = (i: number, j: number): Pt => ({ x: i / (GRID - 1), y: j / (GRID - 1) });
+
+const catmull = (p0: number, p1: number, p2: number, p3: number, t: number) => {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+};
+
+/** Smooth interpolation of the handle offsets at (u, v) in 0–1. */
+function offsetAt(handles: Pt[], u: number, v: number): Pt {
+  const n = GRID - 1;
+  const fu = Math.min(n - 1e-9, Math.max(0, u * n));
+  const fv = Math.min(n - 1e-9, Math.max(0, v * n));
+  const ci = Math.floor(fu);
+  const cj = Math.floor(fv);
+  const tu = fu - ci;
+  const tv = fv - cj;
+  const at = (i: number, j: number) => handles[Math.max(0, Math.min(n, j)) * GRID + Math.max(0, Math.min(n, i))];
+  const row = (j: number, k: 'x' | 'y') => catmull(at(ci - 1, j)[k], at(ci, j)[k], at(ci + 1, j)[k], at(ci + 2, j)[k], tu);
+  const col = (k: 'x' | 'y') => catmull(row(cj - 1, k), row(cj, k), row(cj + 1, k), row(cj + 2, k), tv);
+  return { x: col('x'), y: col('y') };
+}
+
+/** Where point (u, v) of the flat stencil lands after bending, in 0–1 units. */
+export function bendPoint(b: Bend, u: number, v: number): Pt {
+  const o = offsetAt(b.handles, u, v);
+  // Taper scales the width about the centre line, more towards one end.
+  const along = b.taper >= 0 ? v : 1 - v;
+  const squeeze = 1 - Math.abs(b.taper) * 0.6 * along;
+  return { x: 0.5 + (u - 0.5) * squeeze + o.x, y: v + o.y };
+}
+
+/** Preview-only wrap round a limb. curve 0 = flat, 1 = half way round. */
+export function wrapPoint(p: Pt, curve: number): Pt {
+  if (curve < 1e-3) return p;
+  const span = curve * Math.PI * 0.9; // total angle covered by the stencil's width
+  const a = (p.x - 0.5) * span;
+  const x = 0.5 + Math.sin(a) / (2 * Math.sin(span / 2));
+  return { x, y: p.y };
+}
+
+/** Triangle mesh of the bent stencil, for drawing with Skia vertices. */
+export function bendMesh(b: Bend, steps = 24, curve = 0) {
+  const pos: Pt[] = [];
+  const uv: Pt[] = [];
+  for (let j = 0; j <= steps; j++) {
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const v = j / steps;
+      pos.push(wrapPoint(bendPoint(b, u, v), curve));
+      uv.push({ x: u, y: v });
+    }
+  }
+  const indices: number[] = [];
+  const w = steps + 1;
+  for (let j = 0; j < steps; j++) {
+    for (let i = 0; i < steps; i++) {
+      const a = j * w + i;
+      indices.push(a, a + 1, a + w, a + 1, a + w + 1, a + w);
+    }
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of pos) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  }
+  return { pos, uv, indices, bounds: { x: minX, y: minY, w: maxX - minX, h: maxY - minY } };
+}

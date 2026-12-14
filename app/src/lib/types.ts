@@ -2,6 +2,8 @@ import type { PlanId } from './plans';
 
 export type StencilStyle = 'outline' | 'shaded';
 export type LineWeight = 'Fine' | 'Medium' | 'Bold';
+/** Simple: main lines only. Detailed: full shading guides. */
+export type Detail = 'simple' | 'detailed';
 export type Category = 'Flowers' | 'Portraits' | 'Lettering' | 'Geometric' | 'Other';
 /** Which engine drew the stencil. Never shown to users. */
 export type Engine = 'ai' | 'tracer';
@@ -13,6 +15,8 @@ export type Stencil = {
   style: StencilStyle;
   weight: LineWeight;
   portrait: boolean;
+  /** Missing on stencils made before Simple/Detailed existed (they are Detailed). */
+  detail?: Detail;
   createdAt: number;
   /** Local copy of the photo the artist picked. */
   sourceUri: string;
@@ -27,6 +31,10 @@ export type Stencil = {
   pixelHeight: number;
   /** Last width on skin chosen in Print, in cm. */
   widthCm: number;
+  /** Set when this stencil was bent to fit the body from another one. */
+  bentFrom?: string;
+  /** Last photo of the client's skin used in Skin preview. */
+  skinPhotoUri?: string;
 };
 
 export type Account = {
@@ -45,6 +53,13 @@ export type Account = {
 
 export type Units = 'cm' | 'in';
 export type Paper = 'A4' | 'Letter' | 'Thermal';
+/** Colour of the lines in exports and previews. */
+export type Ink = 'black' | 'purple' | 'blue' | 'red';
+/** Thermal printers only print black; inkjet takes any ink; tablet means a transparent PNG to draw over. */
+export type Printer = 'thermal' | 'inkjet' | 'tablet';
+export type ExportFormat = 'pdf' | 'png' | 'jpg';
+/** Standard = 300 dpi at the chosen size; 4K = 4096 px on the long edge. */
+export type Resolution = 'standard' | '4k';
 
 export type Settings = {
   defaultStyle: StencilStyle;
@@ -54,6 +69,8 @@ export type Settings = {
   paper: Paper;
   mirror: boolean;
   notifications: boolean;
+  ink: Ink;
+  printer: Printer;
 };
 
 /** What the backend (or the offline engine) hands back for a new stencil. */

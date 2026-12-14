@@ -42,6 +42,8 @@ export const defaultSettings: Settings = {
   paper: 'A4',
   mirror: true,
   notifications: true,
+  ink: 'black',
+  printer: 'thermal',
 };
 
 export const useStore = create<State>()(
@@ -69,6 +71,11 @@ export const useStore = create<State>()(
       version: 1,
       storage: createJSONStorage(() => fileStorage),
       partialize: ({ onboarded, account, settings, stencils }) => ({ onboarded, account, settings, stencils }),
+      // New settings get their defaults when an older save is loaded.
+      merge: (saved, current) => {
+        const s = (saved ?? {}) as Partial<State>;
+        return { ...current, ...s, settings: { ...current.settings, ...(s.settings ?? {}) } };
+      },
       onRehydrateStorage: () => () => useStore.setState({ hydrated: true }),
     },
   ),

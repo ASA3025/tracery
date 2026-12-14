@@ -1,14 +1,14 @@
 /**
- * True-size printing and export. Stencils are black on white for printing
- * (thermal transfer printers need pure black); the purple is only for screen.
+ * True-size printing and export: ink colour, printer type, PNG/JPG/PDF,
+ * 4K, and big pieces split across several sheets with alignment marks.
  */
-import { ImageFormat, Skia } from '@shopify/react-native-skia';
 import { File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 
-import { readBase64 } from './files';
-import type { Paper, Stencil, Units } from './types';
+import { encode, loadImage, renderStencil, type Background } from './render';
+import { layoutSheets, MARGIN_CM, printable, sheetsHtml, type SheetPaper } from './sheets';
+import type { ExportFormat, Ink, Paper, Printer, Resolution, Stencil, Units } from './types';
 
 /** Paper sizes in cm. Thermal transfer paper is US Letter sized. */
 export const PAPER_CM: Record<Paper, [number, number]> = {
@@ -16,76 +16,119 @@ export const PAPER_CM: Record<Paper, [number, number]> = {
   Letter: [21.59, 27.94],
   Thermal: [21.59, 27.94],
 };
+export { MARGIN_CM };
 const PT_PER_CM = 72 / 2.54;
-export const MARGIN_CM = 1;
+const DPI = 300;
+/** Longest edge we render, to stay inside phone memory for very big pieces. */
+const MAX_PX = 8192;
+
+export const PRINTERS: Record<Printer, { name: string; note: string }> = {
+  thermal: { name: 'Thermal', note: 'Prints black on thermal paper; it transfers purple.' },
+  inkjet: { name: 'Inkjet', note: 'Stencil ink in a regular printer. Any line colour.' },
+  tablet: { name: 'Tablet', note: 'Transparent PNG to draw over in Procreate or similar.' },
+};
+
+export const sheetPaper = (paper: Paper): SheetPaper => ({ name: paper, widthCm: PAPER_CM[paper][0], heightCm: PAPER_CM[paper][1] });
 
 export const formatLength = (cm: number, units: Units) =>
   units === 'cm' ? `${cm.toFixed(1)} cm` : `${(cm / 2.54).toFixed(2)} in`;
 
 export const heightFor = (s: Stencil, widthCm: number) => (widthCm * s.pixelHeight) / s.pixelWidth;
 
-/** Largest width that still fits on the paper inside the margins. */
-export function maxWidthCm(s: Stencil, paper: Paper) {
-  const [pw, ph] = PAPER_CM[paper];
-  const byWidth = pw - 2 * MARGIN_CM;
-  const byHeight = ((ph - 2 * MARGIN_CM - 2) * s.pixelWidth) / s.pixelHeight; // 2 cm for the scale check
-  return Math.max(1, Math.min(byWidth, byHeight));
+/** Largest width that fits on one sheet. */
+export function oneSheetWidthCm(s: Stencil, paper: Paper) {
+  const { w, h } = printable(sheetPaper(paper));
+  return Math.max(1, Math.min(w, (h * s.pixelWidth) / s.pixelHeight));
 }
+
+/** Biggest piece we let artists print: a full back, split across sheets. */
+export const MAX_WIDTH_CM = 80;
+
+export const sheetsFor = (s: Stencil, widthCm: number, paper: Paper) => layoutSheets(widthCm, heightFor(s, widthCm), sheetPaper(paper));
+
+/** Thermal printers can only print black, whatever ink is chosen for the screen. */
+export const printInk = (ink: Ink, printer: Printer): Ink => (printer === 'thermal' ? 'black' : ink);
+
+export type ExportOptions = {
+  widthCm: number;
+  paper: Paper;
+  mirror: boolean;
+  ink: Ink;
+  printer: Printer;
+  resolution: Resolution;
+  /** Thicken (+) or thin (−) lines, in 300 dpi pixels. */
+  thicken?: number;
+};
 
 const fileFor = (s: Stencil) => s.cleanUri ?? s.previewUri;
+const slug = (s: Stencil) => s.name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'stencil';
 
-function html(s: Stencil, png: string, widthCm: number, paper: Paper, mirror: boolean) {
-  const [pw, ph] = PAPER_CM[paper];
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
-@page { size: ${pw}cm ${ph}cm; margin: 0; }
-html, body { margin: 0; padding: 0; background: #fff; }
-.sheet { width: ${pw}cm; height: ${ph}cm; position: relative; }
-.art { position: absolute; top: ${MARGIN_CM}cm; left: 50%; width: ${widthCm}cm; transform: translateX(-50%) ${mirror ? 'scaleX(-1)' : ''}; }
-.check { position: absolute; left: ${MARGIN_CM}cm; bottom: ${MARGIN_CM}cm; font: 8pt Helvetica, Arial, sans-serif; color: #000; }
-.bar { width: 5cm; height: 0; border-top: 0.5mm solid #000; margin-bottom: 1mm; }
-</style></head><body><div class="sheet">
-<img class="art" src="data:image/png;base64,${png}" />
-<div class="check"><div class="bar"></div>5 cm check: measure this line. Print at 100%, no scaling.</div>
-</div></body></html>`;
-}
-
-export async function printStencil(s: Stencil, widthCm: number, paper: Paper, mirror: boolean) {
-  const png = await readBase64(fileFor(s));
-  const [pw, ph] = PAPER_CM[paper];
-  await Print.printAsync({ html: html(s, png, widthCm, paper, mirror), width: pw * PT_PER_CM, height: ph * PT_PER_CM });
-}
-
-export async function exportPdf(s: Stencil, widthCm: number, paper: Paper, mirror: boolean) {
-  const png = await readBase64(fileFor(s));
-  const [pw, ph] = PAPER_CM[paper];
-  const { uri } = await Print.printToFileAsync({
-    html: html(s, png, widthCm, paper, mirror),
-    width: pw * PT_PER_CM,
-    height: ph * PT_PER_CM,
+async function pagesHtml(s: Stencil, o: ExportOptions) {
+  const img = await loadImage(fileFor(s));
+  const paper = sheetPaper(o.paper);
+  const artH = heightFor(s, o.widthCm);
+  const pxPerCm = Math.min(DPI / 2.54, MAX_PX / Math.max(o.widthCm, artH));
+  const ink = printInk(o.ink, o.printer);
+  return sheetsHtml({
+    artW: o.widthCm,
+    artH,
+    paper,
+    title: s.name,
+    cutLine: o.printer !== 'thermal',
+    src: (t) => {
+      const tile = renderStencil(
+        img,
+        t.w * pxPerCm,
+        t.h * pxPerCm,
+        { ink, mirror: o.mirror, thicken: o.thicken, crop: { x: t.x / o.widthCm, y: t.y / artH, w: t.w / o.widthCm, h: t.h / artH } },
+        'white',
+      );
+      return `data:image/png;base64,${encode(tile, 'png')}`;
+    },
   });
-  await Sharing.shareAsync(uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf', dialogTitle: 'Save stencil PDF' });
 }
 
-/** 300 dpi black-on-white PNG at the chosen size, for thermal printer apps. */
-export async function exportPng(s: Stencil, widthCm: number, mirror: boolean) {
-  const png = await readBase64(fileFor(s));
-  const img = Skia.Image.MakeImageFromEncoded(Skia.Data.fromBase64(png));
-  if (!img) throw new Error('Could not read the stencil');
-  const w = Math.round((widthCm / 2.54) * 300);
-  const h = Math.round((w * img.height()) / img.width());
-  const surface = Skia.Surface.MakeOffscreen(w, h) ?? Skia.Surface.Make(w, h);
-  if (!surface) throw new Error('Could not create image');
-  const canvas = surface.getCanvas();
-  canvas.clear(Skia.Color('white'));
-  if (mirror) {
-    canvas.translate(w, 0);
-    canvas.scale(-1, 1);
+const pageSize = (paper: Paper) => ({ width: PAPER_CM[paper][0] * PT_PER_CM, height: PAPER_CM[paper][1] * PT_PER_CM });
+
+export async function printStencil(s: Stencil, o: ExportOptions) {
+  await Print.printAsync({ html: await pagesHtml(s, o), ...pageSize(o.paper) });
+}
+
+async function share(uri: string, format: ExportFormat) {
+  const type = { pdf: ['application/pdf', 'com.adobe.pdf'], png: ['image/png', 'public.png'], jpg: ['image/jpeg', 'public.jpeg'] }[format];
+  await Sharing.shareAsync(uri, { mimeType: type[0], UTI: type[1], dialogTitle: `Save stencil ${format.toUpperCase()}` });
+}
+
+/** Pixel size of an image export. */
+export function exportPixels(s: Stencil, o: Pick<ExportOptions, 'widthCm' | 'resolution'>) {
+  const aspect = s.pixelHeight / s.pixelWidth;
+  if (o.resolution === '4k') {
+    return aspect >= 1 ? { w: Math.round(4096 / aspect), h: 4096 } : { w: 4096, h: Math.round(4096 * aspect) };
   }
-  canvas.drawImageRect(img, Skia.XYWHRect(0, 0, img.width(), img.height()), Skia.XYWHRect(0, 0, w, h), Skia.Paint());
-  const out = surface.makeImageSnapshot().encodeToBase64(ImageFormat.PNG, 100);
-  const file = new File(Paths.cache, `${s.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'stencil'}-${Math.round(widthCm * 10)}mm.png`);
+  let w = Math.round((o.widthCm / 2.54) * DPI);
+  let h = Math.round(w * aspect);
+  const k = Math.min(1, MAX_PX / Math.max(w, h));
+  return { w: Math.round(w * k), h: Math.round(h * k) };
+}
+
+export async function exportStencil(s: Stencil, format: ExportFormat, o: ExportOptions) {
+  if (format === 'pdf') {
+    const { uri } = await Print.printToFileAsync({ html: await pagesHtml(s, o), ...pageSize(o.paper) });
+    const named = new File(Paths.cache, `${slug(s)}-${Math.round(o.widthCm * 10)}mm.pdf`);
+    if (named.exists) named.delete();
+    new File(uri).move(named);
+    return share(named.uri, 'pdf');
+  }
+  const img = await loadImage(fileFor(s));
+  const { w, h } = exportPixels(s, o);
+  // Tablet PNGs keep a transparent background so they can be layered; JPG has no transparency.
+  const background: Background = format === 'png' && o.printer === 'tablet' ? 'transparent' : 'white';
+  const scale = w / ((o.widthCm / 2.54) * DPI);
+  const out = renderStencil(img, w, h, { ink: printInk(o.ink, o.printer), mirror: o.mirror, thicken: (o.thicken ?? 0) * scale }, background);
+  const name = o.resolution === '4k' ? `${slug(s)}-4k.${format}` : `${slug(s)}-${Math.round(o.widthCm * 10)}mm.${format}`;
+  const file = new File(Paths.cache, name);
   if (file.exists) file.delete();
   file.create();
-  file.write(out, { encoding: 'base64' });
-  await Sharing.shareAsync(file.uri, { mimeType: 'image/png', UTI: 'public.png', dialogTitle: 'Save stencil PNG' });
+  file.write(encode(out, format), { encoding: 'base64' });
+  await share(file.uri, format);
 }
