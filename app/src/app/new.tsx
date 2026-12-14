@@ -6,7 +6,7 @@ import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } 
 
 import { Icon, type IconName } from '@/components/Icon';
 import { Card, Pill, Screen, T, TopBar } from '@/components/ui';
-import { useDraft } from '@/lib/draft';
+import { portraitWeight, useDraft } from '@/lib/draft';
 import { analyzePhoto, preparePhoto } from '@/lib/stencils';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
@@ -35,12 +35,14 @@ export default function AddPhoto() {
       router.push('/style');
       // Detect faces/pets in the background; Style turns Portrait mode on when it finds one.
       void analyzePhoto(photo.uri).then((a) => {
-        if (useDraft.getState().photoUri !== photo.uri) return;
-        useDraft.getState().set({
+        const current = useDraft.getState();
+        if (current.photoUri !== photo.uri) return;
+        const autoPortrait = settings.portraitAuto && a.portrait;
+        current.set({
           subject: a.subject,
           category: a.category,
           analyzed: true,
-          ...(settings.portraitAuto && a.portrait ? { portrait: true } : {}),
+          ...(autoPortrait ? { portrait: true, weight: portraitWeight(current.weight, settings.defaultWeight) } : {}),
         });
       });
     } catch (e) {

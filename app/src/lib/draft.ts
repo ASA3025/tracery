@@ -33,3 +33,11 @@ export const useDraft = create<Draft>()((set) => ({
   set: (p) => set(p),
   reset: () => set(initial),
 }));
+
+/**
+ * Portraits read best with fine lines (faces and fur detail clog when thick),
+ * so turning Portrait mode on switches to Fine, unless the artist has already
+ * picked a weight other than their default for this stencil.
+ */
+export const portraitWeight = (current: LineWeight, defaultWeight: LineWeight): LineWeight =>
+  current === defaultWeight && current === 'Medium' ? 'Fine' : current;
