@@ -56,12 +56,16 @@ export function stencilPrompt(opts: StencilOptions): string {
     );
   } else {
     lines.push(
-      'No fills and no hatching. Use two kinds of line.',
+      'No fills and no hatching.',
+      'If the subject is flat graphic art such as lettering, a logo, a mandala or a geometric pattern, copy its lines exactly as solid lines, keep its solid dots as solid dots, and do not add any dotted lines.',
+      'Otherwise use two kinds of line.',
       'SOLID lines: thin, crisp and even in weight, for the outer contour, every main feature edge, and important inner detail such as eyes, lips, hair or fur flow strands, markings and folds.',
-      'DOTTED lines: rows of small, evenly spaced, clearly separated round dots that show the artist where shading goes. Use them sparingly and only for the edges of shadow shapes, the borders between light and dark zones, and the outline of markings or patches that will be shaded. Never use dotted lines for something that should be a solid outline.',
-      'If the subject is flat graphic art such as lettering, a logo or a geometric pattern, use solid lines only, and keep any solid dots in the design as solid dots.',
+      'DOTTED lines: bold rows of evenly spaced, clearly separated round dots, each dot about as wide as the solid lines, that map out the shading for the artist.',
+      'Use them generously, like a shading map: outline every shadow shape and every dark marking or patch, trace the borders between light, mid and dark zones, and follow the form with a few dotted contour lines across larger areas (cheeks, muscles, petals, wings, fabric folds).',
+      'Every area that would be shaded in the finished tattoo should be bounded by dotted lines. Never use dotted lines for something that should be a solid outline.',
     );
   }
+  lines.push('The finished image must contain only pure black lines and dots on white: no grey tones, no soft shading and no gradients anywhere.');
   return lines.join(' ');
 }
 

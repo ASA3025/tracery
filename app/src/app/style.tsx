@@ -6,7 +6,7 @@ import Svg, { Path } from 'react-native-svg';
 import { RoseArt } from '@/components/Art';
 import { Icon } from '@/components/Icon';
 import { Button, Card, Screen, Segmented, T, Toggle, TopBar } from '@/components/ui';
-import { useDraft } from '@/lib/draft';
+import { portraitWeight, useDraft } from '@/lib/draft';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 import type { LineWeight, StencilStyle } from '@/lib/types';
@@ -19,6 +19,7 @@ const STYLES: { id: StencilStyle; name: string; desc: string }[] = [
 export default function ChooseStyle() {
   const draft = useDraft();
   const account = useStore((s) => s.account);
+  const defaultWeight = useStore((s) => s.settings.defaultWeight);
   if (!draft.photoUri) return <Redirect href="/new" />;
 
   const subscribed = isSubscribed(account);
@@ -58,7 +59,7 @@ export default function ChooseStyle() {
           <T.Label>Portrait mode</T.Label>
           <T.Small>For faces and pets. Turns on by itself when it finds one.</T.Small>
         </View>
-        <Toggle label="Portrait mode" value={draft.portrait} onChange={(portrait) => draft.set({ portrait })} />
+        <Toggle label="Portrait mode" value={draft.portrait} onChange={(portrait) => draft.set(portrait ? { portrait, weight: portraitWeight(draft.weight, defaultWeight) } : { portrait })} />
       </Card>
 
       <View style={{ flexDirection: 'row', gap: 12 }} accessibilityRole="radiogroup">
