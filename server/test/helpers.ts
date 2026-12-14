@@ -7,6 +7,7 @@ import sharp from 'sharp';
 process.env.DB_PATH = ':memory:';
 process.env.STORAGE_DIR = mkdtempSync(join(tmpdir(), 'tracery-test-'));
 process.env.GEMINI_API_KEY = 'test-key';
+process.env.GEMINI_CANDIDATES = '1';
 process.env.DEV_PURCHASES = 'true';
 process.env.REVENUECAT_WEBHOOK_AUTH = 'Bearer hook-secret';
 process.env.RATE_LIMIT_PER_MINUTE = '100';

@@ -44,6 +44,7 @@ export function stencilPrompt(opts: StencilOptions): string {
     lines.push(
       'This is a portrait. Keep the likeness exactly: eye shape, pupils and highlights, brows, nose, lips and face outline.',
       'For hair or fur, draw the main flow with directional strands instead of filling it in.',
+      'Hair, beards and fur need the finest work: many thin, delicate solid strands that follow the flow, grouped into locks, thinner than the face outline, with fine dashed lines between the locks marking the darker shading. Keep strands long and flowing, never scribbled.',
     );
   }
   if (opts.style === 'shaded') {
@@ -166,4 +167,46 @@ export async function analyzePhoto(photoJpeg: Buffer): Promise<Analysis> {
     category: CATEGORIES.includes(parsed.category as Category) ? (parsed.category as Category) : 'Other',
     portrait: parsed.portrait === true,
   };
+}
+
+export type Verdict = { best: number; missing: string[] };
+
+/**
+ * Shows the photo and the candidate drawings to a vision model and asks which
+ * is the best stencil, and what (if anything) the best one leaves out.
+ */
+export async function judgeStencils(photoJpeg: Buffer, drawings: Buffer[]): Promise<Verdict> {
+  const small = (b: Buffer) => sharp(b).flatten({ background: '#ffffff' }).resize(768, 768, { fit: 'inside' }).jpeg({ quality: 80 }).toBuffer();
+  const parts: any[] = [
+    {
+      text:
+        `The first image is a photo. The next ${drawings.length} images are candidate tattoo stencils drawn from it, numbered 1 to ${drawings.length}. ` +
+        'Pick the one a professional tattoo artist would rather print. Judge, in this order: ' +
+        '(1) nothing important from the photo is missing (every main object, limb, accessory and feature); ' +
+        '(2) likeness and correct proportions; (3) nothing invented that is not in the photo; ' +
+        '(4) clean, confident linework with readable dotted shading guides or hatching, no grey tones and no messy scribbles. ' +
+        'Then list the important things from the photo that your pick leaves out, if any (ignore the background).',
+    },
+    { inline_data: { mime_type: 'image/jpeg', data: (await small(photoJpeg)).toString('base64') } },
+  ];
+  for (const d of drawings) parts.push({ inline_data: { mime_type: 'image/jpeg', data: (await small(d)).toString('base64') } });
+  const json = await post(
+    config.gemini.judgeModel,
+    {
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: 'OBJECT',
+          properties: { best: { type: 'INTEGER' }, missing: { type: 'ARRAY', items: { type: 'STRING' } } },
+          required: ['best', 'missing'],
+        },
+      },
+    },
+    20_000,
+  );
+  const parsed = JSON.parse(json?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}');
+  const best = Number(parsed.best) - 1;
+  if (!Number.isInteger(best) || best < 0 || best >= drawings.length) throw new AiFailed('judge gave no valid pick');
+  return { best, missing: Array.isArray(parsed.missing) ? parsed.missing.map(String).slice(0, 5) : [] };
 }
