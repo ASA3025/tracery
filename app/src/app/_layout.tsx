@@ -51,6 +51,7 @@ export default function RootLayout() {
           <Stack.Screen name="paywall" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
           <Stack.Screen name="generating" options={{ gestureEnabled: false, animation: 'fade' }} />
           <Stack.Screen name="stencil/[id]/touch-up" options={{ gestureEnabled: false }} />
+          <Stack.Screen name="stencil/[id]/skin" options={{ gestureEnabled: false }} />
         </Stack>
       </ThemeProvider>
     </GestureHandlerRootView>

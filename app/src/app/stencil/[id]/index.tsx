@@ -56,15 +56,21 @@ export default function Preview() {
       scroll
       footer={
         s.unlocked ? (
+          <>
+          <Button variant="secondary" title="Try on skin" onPress={() => router.push(`/stencil/${s.id}/skin`)} />
           <View style={styles.actions}>
             <Button variant="secondary" title="Touch up" onPress={() => router.push(`/stencil/${s.id}/touch-up`)} style={{ flex: 1 }} />
             <Button title="Print & export" onPress={() => router.push(`/stencil/${s.id}/print`)} style={{ flex: 1.3 }} />
           </View>
+          </>
         ) : (
+          <>
+          <Button variant="secondary" title="Try on skin" onPress={() => router.push(`/stencil/${s.id}/skin`)} />
           <View style={styles.actions}>
             <Button variant="secondary" title="Touch up" onPress={() => router.push({ pathname: '/paywall', params: { unlock: s.id } })} style={{ flex: 1 }} />
             <Button title="Unlock clean file" loading={busy} onPress={unlock} style={{ flex: 1.3 }} />
           </View>
+          </>
         )
       }
     >

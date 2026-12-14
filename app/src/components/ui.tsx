@@ -130,7 +130,7 @@ export function Toggle({ value, onChange, label }: { value: boolean; onChange: (
   );
 }
 
-export function Segmented<V extends string>({ options, value, onChange, style }: { options: readonly V[]; value: V; onChange: (v: V) => void; style?: StyleProp<ViewStyle> }) {
+export function Segmented<V extends string>({ options, value, onChange, style, labels }: { options: readonly V[]; value: V; onChange: (v: V) => void; style?: StyleProp<ViewStyle>; labels?: Partial<Record<V, string>> }) {
   return (
     <View style={[s.segment, style]} accessibilityRole="radiogroup">
       {options.map((o) => {
@@ -146,7 +146,7 @@ export function Segmented<V extends string>({ options, value, onChange, style }:
             }}
             style={[s.segmentItem, on && { backgroundColor: colors.bone }]}
           >
-            <Text style={[s.segmentText, { color: on ? colors.ink : colors.boneDim }]}>{o}</Text>
+            <Text style={[s.segmentText, { color: on ? colors.ink : colors.boneDim }]}>{labels?.[o] ?? o}</Text>
           </Pressable>
         );
       })}

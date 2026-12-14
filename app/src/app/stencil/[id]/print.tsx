@@ -4,12 +4,17 @@ import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Card, Pill, Screen, Segmented, T, Toggle, TopBar } from '@/components/ui';
-import { exportPdf, exportPng, formatLength, heightFor, MARGIN_CM, maxWidthCm, PAPER_CM, printStencil } from '@/lib/print';
+import {
+  exportPixels, exportStencil, formatLength, heightFor, MARGIN_CM, MAX_WIDTH_CM, oneSheetWidthCm, PAPER_CM, PRINTERS, printInk,
+  printStencil, sheetsFor, type ExportOptions,
+} from '@/lib/print';
+import { INKS } from '@/lib/render';
 import { useStencil, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
-import type { Paper, Units } from '@/lib/types';
+import type { ExportFormat, Ink, Paper, Printer, Units } from '@/lib/types';
 
-const SHEET_W = 196;
+const STAGE_W = 300;
+const SHEET_W = 150;
 
 export default function PrintScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -19,16 +24,29 @@ export default function PrintScreen() {
   const updateStencil = useStore((st) => st.updateStencil);
   const [busy, setBusy] = useState<string | null>(null);
   const [mirror, setMirror] = useState(settings.mirror);
+  const [format, setFormat] = useState<ExportFormat>('pdf');
+  const [fourK, setFourK] = useState(false);
   if (!s) return <Redirect href="/(tabs)" />;
 
-  const { units, paper } = settings;
-  const limit = maxWidthCm(s, paper);
-  const width = Math.min(s.widthCm, limit);
-  const setWidth = (cm: number) => updateStencil(s.id, { widthCm: Math.round(Math.max(2, Math.min(limit, cm)) * 10) / 10 });
+  const { units, paper, printer, ink } = settings;
+  const width = Math.min(Math.max(2, s.widthCm), MAX_WIDTH_CM);
+  const height = heightFor(s, width);
+  const oneSheet = oneSheetWidthCm(s, paper);
+  const layout = sheetsFor(s, width, paper);
+  const sheets = layout.tiles.length;
+  const setWidth = (cm: number) => updateStencil(s.id, { widthCm: Math.round(Math.max(2, Math.min(MAX_WIDTH_CM, cm)) * 10) / 10 });
   const step = units === 'cm' ? 0.5 : 0.635; // ¼ inch
+  const shownInk = printInk(ink, printer);
 
+  const opts: ExportOptions = { widthCm: width, paper, mirror, ink, printer, resolution: fourK && format !== 'pdf' ? '4k' : 'standard' };
+  const px = exportPixels(s, opts);
+
+  // Sheet preview: every sheet at the same scale, the artwork laid across them.
   const [pw, ph] = PAPER_CM[paper];
-  const px = SHEET_W / pw; // preview px per cm
+  const gap = 6;
+  const perCm = Math.min(SHEET_W / pw, (STAGE_W - 24 - gap * (layout.cols - 1)) / (layout.cols * pw), 260 / (layout.rows * ph));
+  const sheetW = pw * perCm;
+  const sheetH = ph * perCm;
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
@@ -46,35 +64,50 @@ export default function PrintScreen() {
       scroll
       footer={
         <>
-          <Button title="Print at 100%" loading={busy === 'print'} onPress={() => run('print', () => printStencil(s, width, paper, mirror))} />
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <Button variant="secondary" title="Save PDF" loading={busy === 'pdf'} onPress={() => run('pdf', () => exportPdf(s, width, paper, mirror))} style={{ flex: 1 }} />
-            <Button variant="secondary" title="Save PNG" loading={busy === 'png'} onPress={() => run('png', () => exportPng(s, width, mirror))} style={{ flex: 1 }} />
+          <Button title={sheets > 1 ? `Print ${sheets} sheets at 100%` : 'Print at 100%'} loading={busy === 'print'} onPress={() => run('print', () => printStencil(s, opts))} />
+          <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+            <Segmented<ExportFormat> options={['pdf', 'png', 'jpg']} labels={{ pdf: 'PDF', png: 'PNG', jpg: 'JPG' }} value={format} onChange={setFormat} style={{ flex: 1 }} />
+            <Button variant="secondary" title="Save" loading={busy === 'save'} onPress={() => run('save', () => exportStencil(s, format, opts))} style={{ paddingHorizontal: 22 }} />
           </View>
         </>
       }
     >
-      <TopBar title="Print & export" right={<Pill tone="muted">Unlocked</Pill>} />
+      <TopBar title="Print & export" right={<Pill tone="muted">{sheets > 1 ? `${sheets} sheets` : '1 sheet'}</Pill>} />
 
       <View style={styles.stage}>
-        <View style={[styles.sheet, { width: SHEET_W, height: ph * px }]} accessible accessibilityLabel={`${paper} sheet preview, stencil ${formatLength(width, units)} wide`}>
-          <View style={{ position: 'absolute', top: MARGIN_CM * px, alignSelf: 'center', width: width * px, height: heightFor(s, width) * px }}>
-            <Image source={{ uri: s.cleanUri ?? s.previewUri }} tintColor={colors.line} contentFit="contain" style={[StyleSheet.absoluteFill, mirror && { transform: [{ scaleX: -1 }] }]} />
-            <View style={styles.dim} />
-          </View>
-          <View style={[styles.check, { left: MARGIN_CM * px, bottom: MARGIN_CM * px }]}>
-            <View style={{ width: 5 * px, height: 1.5, backgroundColor: colors.ink }} />
-            <Text style={styles.checkText}>5 cm check</Text>
-          </View>
+        <View style={{ gap }} accessible accessibilityLabel={`${sheets} ${paper} ${sheets > 1 ? 'sheets' : 'sheet'}, stencil ${formatLength(width, units)} wide`}>
+          {Array.from({ length: layout.rows }, (_, r) => (
+            <View key={r} style={{ flexDirection: 'row', gap }}>
+              {Array.from({ length: layout.cols }, (_, c) => {
+                const t = layout.tiles[r * layout.cols + c];
+                const left = sheets > 1 ? MARGIN_CM : (pw - t.w) / 2;
+                return (
+                  <View key={c} style={[styles.sheet, { width: sheetW, height: sheetH }]}>
+                    <View style={{ position: 'absolute', left: left * perCm, top: MARGIN_CM * perCm, width: t.w * perCm, height: t.h * perCm, overflow: 'hidden' }}>
+                      <Image
+                        source={{ uri: s.cleanUri ?? s.previewUri }}
+                        tintColor={INKS[shownInk].hex}
+                        contentFit="fill"
+                        style={{ position: 'absolute', left: -t.x * perCm, top: -t.y * perCm, width: width * perCm, height: height * perCm, transform: mirror ? [{ scaleX: -1 }] : [] }}
+                      />
+                    </View>
+                    {sheets > 1 ? <Text style={styles.sheetLabel}>{t.label}</Text> : null}
+                  </View>
+                );
+              })}
+            </View>
+          ))}
         </View>
-        <Text style={styles.sizeTag}>{formatLength(width, units)}</Text>
+        <Text style={styles.sizeTag}>
+          {formatLength(width, units)} × {formatLength(height, units)}
+        </Text>
       </View>
 
       <Card>
         <View style={styles.rowBetween}>
-          <View>
+          <View style={{ flex: 1 }}>
             <T.Label>Width on skin</T.Label>
-            <T.Small>Height {formatLength(heightFor(s, width), units)} · keeps proportions</T.Small>
+            <T.Small>{sheets > 1 ? `Splits across ${layout.cols} × ${layout.rows} ${paper} sheets with alignment marks` : 'Keeps proportions'}</T.Small>
           </View>
           <View style={styles.stepper}>
             <Pressable accessibilityRole="button" accessibilityLabel="Smaller" onPress={() => setWidth(width - step)} style={styles.stepBtn}><Text style={styles.stepText}>−</Text></Pressable>
@@ -82,16 +115,55 @@ export default function PrintScreen() {
             <Pressable accessibilityRole="button" accessibilityLabel="Bigger" onPress={() => setWidth(width + step)} style={styles.stepBtn}><Text style={styles.stepText}>+</Text></Pressable>
           </View>
         </View>
+        {sheets > 1 ? (
+          <Button variant="ghost" title={`Fit on one sheet (${formatLength(oneSheet, units)})`} onPress={() => setWidth(Math.floor(oneSheet * 10) / 10)} style={{ alignSelf: 'flex-start', paddingHorizontal: 0 }} />
+        ) : null}
         <Segmented<Units> options={['cm', 'in']} value={units} onChange={(u) => updateSettings({ units: u })} />
         <Segmented<Paper> options={['A4', 'Letter', 'Thermal']} value={paper} onChange={(p) => updateSettings({ paper: p })} />
       </Card>
 
-      <Card style={styles.rowBetween}>
-        <View style={{ flex: 1 }}>
-          <T.Label>Mirror for transfer</T.Label>
-          <T.Small>Flip it so it reads the right way on skin</T.Small>
+      <Card>
+        <T.Label>Printer</T.Label>
+        <Segmented<Printer> options={['thermal', 'inkjet', 'tablet']} labels={{ thermal: 'Thermal', inkjet: 'Inkjet', tablet: 'Tablet' }} value={printer} onChange={(p) => updateSettings({ printer: p })} />
+        <T.Small>{PRINTERS[printer].note}</T.Small>
+        <T.Label>Line colour</T.Label>
+        <View style={styles.inks} accessibilityRole="radiogroup">
+          {(Object.keys(INKS) as Ink[]).map((k) => {
+            const on = ink === k;
+            const off = printer === 'thermal' && k !== 'black';
+            return (
+              <Pressable
+                key={k}
+                accessibilityRole="radio"
+                accessibilityLabel={`${INKS[k].name} lines`}
+                accessibilityState={{ selected: on, disabled: off }}
+                onPress={() => updateSettings({ ink: k })}
+                style={[styles.ink, on && styles.inkOn, off && { opacity: 0.35 }]}
+              >
+                <View style={[styles.swatch, { backgroundColor: INKS[k].hex }]} />
+                <Text style={styles.inkText}>{INKS[k].name}</Text>
+              </Pressable>
+            );
+          })}
         </View>
-        <Toggle label="Mirror for transfer" value={mirror} onChange={setMirror} />
+        {printer === 'thermal' && ink !== 'black' ? <T.Small>Thermal prints black. {INKS[ink].name} is used for inkjet and tablet files.</T.Small> : null}
+      </Card>
+
+      <Card style={{ gap: 14 }}>
+        <View style={styles.rowBetween}>
+          <View style={{ flex: 1 }}>
+            <T.Label>Mirror for transfer</T.Label>
+            <T.Small>Flip it so it reads the right way on skin</T.Small>
+          </View>
+          <Toggle label="Mirror for transfer" value={mirror} onChange={setMirror} />
+        </View>
+        <View style={styles.rowBetween}>
+          <View style={{ flex: 1 }}>
+            <T.Label>4K image</T.Label>
+            <T.Small>{format === 'pdf' ? 'For PNG and JPG. PDFs are always print sharp (300 dpi).' : `Saves ${px.w} × ${px.h} px with smooth, crisp lines`}</T.Small>
+          </View>
+          <Toggle label="4K image" value={fourK} onChange={setFourK} />
+        </View>
       </Card>
       <T.Small style={{ textAlign: 'center' }}>Print with scaling off (100% / Actual size), then check the 5 cm line with a ruler.</T.Small>
     </Screen>
@@ -99,15 +171,18 @@ export default function PrintScreen() {
 }
 
 const styles = StyleSheet.create({
-  stage: { alignItems: 'center', paddingVertical: 12, backgroundColor: colors.surface, borderRadius: 20, borderWidth: 1, borderColor: colors.border, gap: 8 },
-  sheet: { backgroundColor: colors.paper, borderRadius: 4 },
-  dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderWidth: 1, borderColor: colors.accent, borderStyle: 'dashed' },
-  check: { position: 'absolute', gap: 2 },
-  checkText: { fontFamily: fonts.medium, fontSize: 8, color: colors.ink },
+  stage: { alignItems: 'center', paddingVertical: 14, backgroundColor: colors.surface, borderRadius: 20, borderWidth: 1, borderColor: colors.border, gap: 10 },
+  sheet: { backgroundColor: colors.white, borderRadius: 3, overflow: 'hidden' },
+  sheetLabel: { position: 'absolute', right: 4, bottom: 3, fontFamily: fonts.semibold, fontSize: 9, color: colors.faint },
   sizeTag: { fontFamily: fonts.semibold, fontSize: 13, color: colors.accentSoft },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   stepBtn: { width: 40, height: 40, borderRadius: 12, borderWidth: 1, borderColor: colors.borderStrong, alignItems: 'center', justifyContent: 'center' },
   stepText: { fontFamily: fonts.semibold, fontSize: 20, color: colors.bone },
   stepValue: { fontFamily: fonts.semibold, fontSize: 15, color: colors.bone, minWidth: 64, textAlign: 'center' },
+  inks: { flexDirection: 'row', gap: 8 },
+  ink: { flex: 1, alignItems: 'center', gap: 6, paddingVertical: 10, borderRadius: 14, borderWidth: 1, borderColor: colors.borderStrong },
+  inkOn: { borderColor: colors.bone, backgroundColor: colors.surfaceAlt },
+  swatch: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: colors.bone },
+  inkText: { fontFamily: fonts.medium, fontSize: 12, color: colors.boneDim },
 });
