@@ -3,7 +3,8 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { config } from './config';
 import { deleteStencilFiles, fileStorage } from './files';
-import type { Account, Settings, Stencil } from './types';
+import { newId } from './id';
+import type { Account, Collection, Settings, Stencil } from './types';
 
 type State = {
   hydrated: boolean;
@@ -11,6 +12,11 @@ type State = {
   account: Account;
   settings: Settings;
   stencils: Stencil[];
+  collections: Collection[];
+  addCollection: (name: string) => string;
+  renameCollection: (id: string, name: string) => void;
+  deleteCollection: (id: string) => void;
+  toggleInCollection: (stencilId: string, collectionId: string) => void;
   setOnboarded: (v: boolean) => void;
   updateAccount: (patch: Partial<Account>) => void;
   updateSettings: (patch: Partial<Settings>) => void;
@@ -54,6 +60,27 @@ export const useStore = create<State>()(
       account: emptyAccount,
       settings: defaultSettings,
       stencils: [],
+      collections: [],
+      addCollection: (name) => {
+        const id = newId();
+        set({ collections: [...get().collections, { id, name: name.trim() }] });
+        return id;
+      },
+      renameCollection: (id, name) =>
+        set({ collections: get().collections.map((c) => (c.id === id ? { ...c, name: name.trim() } : c)) }),
+      deleteCollection: (id) =>
+        set({
+          collections: get().collections.filter((c) => c.id !== id),
+          stencils: get().stencils.map((s) => (s.collections?.includes(id) ? { ...s, collections: s.collections.filter((c) => c !== id) } : s)),
+        }),
+      toggleInCollection: (stencilId, collectionId) =>
+        set({
+          stencils: get().stencils.map((s) => {
+            if (s.id !== stencilId) return s;
+            const cur = s.collections ?? [];
+            return { ...s, collections: cur.includes(collectionId) ? cur.filter((c) => c !== collectionId) : [...cur, collectionId] };
+          }),
+        }),
       setOnboarded: (onboarded) => set({ onboarded }),
       updateAccount: (patch) => set({ account: { ...get().account, ...patch } }),
       updateSettings: (patch) => set({ settings: { ...get().settings, ...patch } }),
@@ -70,7 +97,7 @@ export const useStore = create<State>()(
       name: 'tracery-state',
       version: 1,
       storage: createJSONStorage(() => fileStorage),
-      partialize: ({ onboarded, account, settings, stencils }) => ({ onboarded, account, settings, stencils }),
+      partialize: ({ onboarded, account, settings, stencils, collections }) => ({ onboarded, account, settings, stencils, collections }),
       // New settings get their defaults when an older save is loaded.
       merge: (saved, current) => {
         const s = (saved ?? {}) as Partial<State>;

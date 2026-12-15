@@ -103,7 +103,7 @@ export async function makeStencil(opts: MakeOptions): Promise<Stencil> {
   const cleanUri = result.cleanPng ? writeBase64(id, 'clean.png', result.cleanPng) : null;
   const stencil: Stencil = {
     id,
-    name: opts.subject ? `${opts.subject}, ${opts.style}` : opts.style === 'outline' ? 'New stencil' : 'New shaded stencil',
+    name: opts.subject ?? 'Untitled stencil',
     category: opts.category,
     style: opts.style,
     weight: opts.weight,

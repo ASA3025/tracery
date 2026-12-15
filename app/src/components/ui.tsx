@@ -51,16 +51,16 @@ export function Screen({ children, scroll = false, padded = true, footer, style 
   );
 }
 
+/** Goes back, or home to the Library when there is nothing to go back to. */
+export const goBackOrHome = () => (router.canGoBack() ? router.back() : router.replace('/(tabs)'));
+
 export function TopBar({ title, left, right, onBack }: { title?: string; left?: ReactNode; right?: ReactNode; onBack?: () => void }) {
   return (
     <View style={s.topBar}>
       <View style={s.topSide}>
-        {left ??
-          (onBack !== undefined || router.canGoBack() ? (
-            <IconButton name="back" label="Back" onPress={onBack ?? (() => router.back())} />
-          ) : null)}
+        {left ?? <IconButton name="back" label="Back" onPress={onBack ?? goBackOrHome} />}
       </View>
-      {title ? <T.Title style={{ fontSize: 18 }} numberOfLines={1}>{title}</T.Title> : <View />}
+      {title ? <T.Title style={{ fontSize: 18, flexShrink: 1 }} numberOfLines={1}>{title}</T.Title> : <View />}
       <View style={[s.topSide, { alignItems: 'flex-end' }]}>{right}</View>
     </View>
   );
@@ -154,12 +154,13 @@ export function Segmented<V extends string>({ options, value, onChange, style, l
   );
 }
 
-export function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+export function Chip({ label, on, onPress, onLongPress }: { label: string; on: boolean; onPress: () => void; onLongPress?: () => void }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: on }}
       onPress={onPress}
+      onLongPress={onLongPress}
       style={[s.chip, { borderColor: on ? colors.bone : colors.borderStrong, backgroundColor: on ? colors.bone : 'transparent' }]}
     >
       <Text style={[s.chipText, { color: on ? colors.ink : colors.boneDim }]}>{label}</Text>
