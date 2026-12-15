@@ -76,10 +76,20 @@ export const useStore = create<State>()(
         const s = (saved ?? {}) as Partial<State>;
         return { ...current, ...s, settings: { ...current.settings, ...(s.settings ?? {}) } };
       },
-      onRehydrateStorage: () => () => useStore.setState({ hydrated: true }),
     },
   ),
 );
+
+// The file storage is synchronous, so the saved state loads while `create()` is still
+// running, before `useStore` exists. Mark the store hydrated once it is defined instead of
+// from onRehydrateStorage (that threw, left `hydrated` false and kept the splash up forever).
+const markHydrated = () => useStore.setState({ hydrated: true });
+if (useStore.persist.hasHydrated()) markHydrated();
+else {
+  useStore.persist.onFinishHydration(markHydrated);
+  // If reading the save fails, start with defaults rather than hang on the splash screen.
+  setTimeout(markHydrated, 3000);
+}
 
 export const useStencil = (id: string | undefined) =>
   useStore((s) => s.stencils.find((x) => x.id === id));
