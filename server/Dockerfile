@@ -14,6 +14,6 @@ ENV NODE_ENV=production DB_PATH=/data/tracery.db STORAGE_DIR=/data/files PORT=87
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
-VOLUME /data
+# /data is a mounted volume (Railway volume or `docker run -v`). No VOLUME line: Railway rejects it.
 EXPOSE 8787
 CMD ["npm", "start"]
