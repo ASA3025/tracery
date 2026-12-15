@@ -29,7 +29,7 @@ h1, h2, h3, .wordmark {
 .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
 
 /* Nav */
-.nav { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+.nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 22px; padding-bottom: 22px; }
 .wordmark { font-size: 26px; font-weight: 700; color: var(--bone); text-decoration: none; display: inline-flex; align-items: center; gap: 10px; }
 .wordmark svg { width: 26px; height: 26px; }
 .btn {
@@ -43,7 +43,7 @@ h1, h2, h3, .wordmark {
 .btn.ghost { background: transparent; color: var(--bone); border: 1px solid var(--line); }
 
 /* Hero */
-.hero { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; padding: 56px 0 96px; }
+.hero { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; padding-top: 56px; padding-bottom: 96px; }
 .eyebrow { display: inline-block; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin-bottom: 18px; font-weight: 600; }
 .hero h1 { font-size: clamp(44px, 6.4vw, 80px); font-weight: 800; }
 .hero h1 em { font-style: normal; color: var(--accent); }
@@ -56,12 +56,16 @@ h1, h2, h3, .wordmark {
 .card .tag {
   position: absolute; left: 12px; top: 12px; font-size: 12px; font-weight: 600;
   padding: 5px 10px; border-radius: 999px; background: rgba(15,14,13,.7); color: var(--bone);
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px); z-index: 1;
 }
 .card.photo { background: radial-gradient(120% 90% at 30% 20%, #8E4A55 0%, #5A2E3A 38%, #24161A 75%); }
 .card.photo svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .card.stencil { background: var(--paper); transform: translateY(28px) rotate(1.5deg); box-shadow: 0 30px 60px rgba(0,0,0,.45); }
 .card.stencil svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.card.photo:has(img) { background: #111; }
+.demo-wrap { margin: 0; }
+.demo-caption { margin: 44px 0 0; color: var(--muted); font-size: 14px; text-align: center; }
 .card.stencil .tag { background: var(--stencil); color: #fff; }
 .arrow {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
@@ -125,7 +129,7 @@ footer { border-top: 1px solid var(--line); padding: 36px 0 48px; color: var(--m
 .foot a:hover { color: var(--bone); }
 
 /* Simple text pages (privacy, support) */
-.doc { max-width: 760px; padding: 40px 0 80px; }
+.doc { max-width: 760px; padding-top: 40px; padding-bottom: 80px; }
 .doc h1 { font-size: clamp(38px, 5vw, 56px); font-weight: 800; margin-bottom: 10px; }
 .doc h2 { font-size: 26px; margin: 40px 0 10px; }
 .doc p, .doc li { color: #D9D2C7; }
@@ -133,8 +137,20 @@ footer { border-top: 1px solid var(--line); padding: 36px 0 48px; color: var(--m
 
 @media (max-width: 880px) {
   .hero, .waitlist { grid-template-columns: 1fr; gap: 40px; }
-  .hero { padding: 24px 0 72px; }
+  .hero { padding-top: 24px; padding-bottom: 72px; }
   .steps, .features { grid-template-columns: 1fr; }
   section { padding: 64px 0; }
   .nav .btn.ghost { display: none; }
+}
+
+@media (max-width: 480px) {
+  .wrap { padding-left: 20px; padding-right: 20px; }
+  .wordmark { font-size: 23px; }
+  .nav .btn.small { padding: 8px 14px; font-size: 14px; }
+  .lede { font-size: 17px; }
+  .demo { gap: 12px; }
+  .card.stencil { transform: translateY(20px) rotate(1.5deg); }
+  .arrow { width: 44px; height: 44px; font-size: 19px; box-shadow: 0 0 0 6px var(--ink); }
+  .step, .feature, .pricing-line { padding: 22px; }
+  .form-card { padding: 16px 14px 4px; }
 }
