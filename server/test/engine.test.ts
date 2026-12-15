@@ -6,7 +6,7 @@ import sharp from 'sharp';
 
 import { stencilPrompt } from '../src/engine/gemini.js';
 import { bestDrawing, makeStencilImage } from '../src/engine/index.js';
-import { boldenDots, cleanAiDrawing, greyShare, openSolidAreas, UnusableDrawing } from '../src/engine/postprocess.js';
+import { boldenDots, cleanAiDrawing, greyShare, inkMask, openSolidAreas, UnusableDrawing } from '../src/engine/postprocess.js';
 import { dilate, dilateKeepGaps, inkRatio, maskToPng, removeSpecks, type Mask } from '../src/engine/raster.js';
 import { trace } from '../src/engine/tracer.js';
 import { watermark } from '../src/engine/watermark.js';
@@ -199,4 +199,18 @@ test('portrait prompts ask for the same gaze and tone-following shading; portrai
   assert.ok(/contour lines/.test(outline) && /eye sockets/.test(outline));
   assert.ok(/follow how dark the photo is/.test(shaded) && /cross-hatching/.test(shaded));
   assert.ok(!/bold rows/.test(outline));
+});
+
+test('grey washes the AI leaves behind (background, soft shadow) are not ink; lines and pupils are', async () => {
+  const w = 400, h = 400;
+  const px = new Uint8Array(w * h).fill(255);
+  for (let y = 20; y < 180; y++) for (let x = 20; x < 180; x++) px[y * w + x] = 140; // grey wash patch
+  for (let y = 250; y < 350; y++) for (let x = 200; x < 203; x++) px[y * w + x] = 120; // thin grey-ish line
+  for (let y = 300; y < 312; y++) for (let x = 300; x < 312; x++) px[y * w + x] = 10; // solid pupil
+  const m = await inkMask({ data: px, width: w, height: h });
+  let wash = 0;
+  for (let y = 40; y < 160; y++) for (let x = 40; x < 160; x++) wash += m.data[y * w + x];
+  assert.equal(wash, 0, 'inside of a wash is not ink');
+  assert.equal(m.data[300 * w + 201], 1, 'thin line kept');
+  assert.equal(m.data[306 * w + 306], 1, 'pupil kept');
 });

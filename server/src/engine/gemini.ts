@@ -207,7 +207,7 @@ export async function judgeStencils(photoJpeg: Buffer, drawings: Buffer[]): Prom
         `The first image is a photo. The next ${drawings.length} images are candidate tattoo stencils drawn from it, numbered 1 to ${drawings.length}. ` +
         'Pick the one a professional tattoo artist would rather print. Judge, in this order: ' +
         '(1) nothing important from the photo is missing (every main object, limb, accessory and feature); ' +
-        '(2) likeness: same face shape, same eye direction (where the pupils point), same head angle and expression, correct proportions; (3) nothing invented that is not in the photo; ' +
+        '(2) likeness: same face shape, same eye direction (where the pupils point), same head angle and expression, correct proportions; (3) nothing invented that is not in the photo, and no background drawn (walls, windows, sills, furniture, scenery, grey wash); ' +
         '(4) the shading guides or hatching follow where the photo is light and dark, so the shadows read clearly; ' +
         '(5) clean, confident linework, no dotted lines in the background, no grey tones and no messy scribbles. ' +
         'Set likeness to false if your pick changes where a face is looking, its head angle or its expression, or clearly changes who it looks like; otherwise true (also true when there is no face). ' +
