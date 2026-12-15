@@ -17,7 +17,7 @@
     "production": {
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://api.gettracery.com"
+        "EXPO_PUBLIC_API_URL": "https://api-production-b198560d.up.railway.app"
       }
     }
   },
