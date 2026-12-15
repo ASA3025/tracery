@@ -42,18 +42,23 @@
       </div>
 
       <figure class="demo-wrap">
-      <div class="demo" aria-label="A photo of a lion turned into a shaded tattoo stencil">
+      <div class="demo" id="demo" aria-live="polite">
         <div class="card photo">
           <span class="tag">Your photo</span>
-          <img src="/img/lion-photo.jpg" width="840" height="1120" alt="Black and white photo of a lion's face" fetchpriority="high">
+          <img id="demo-photo" src="/img/lion-photo.jpg" width="840" height="1120" alt="Black and white photo of a lion's face" fetchpriority="high">
         </div>
         <div class="arrow" aria-hidden="true">→</div>
         <div class="card stencil">
           <span class="tag">Stencil</span>
-          <img src="/img/lion-stencil.jpg" width="840" height="1120" alt="The same lion as a shaded tattoo stencil in purple transfer ink" fetchpriority="high">
+          <img id="demo-stencil" src="/img/lion-stencil.jpg" width="840" height="1120" alt="The lion as a shaded tattoo stencil in purple transfer ink" fetchpriority="high">
         </div>
       </div>
-      <figcaption class="demo-caption">A real Tracery result in Shaded style, straight from the photo.</figcaption>
+      <div class="demo-picker" role="group" aria-label="Choose an example">
+        <button type="button" data-ex="lion" aria-pressed="true">Lion</button>
+        <button type="button" data-ex="woman" aria-pressed="false">Portrait</button>
+        <button type="button" data-ex="oldman" aria-pressed="false">Beard</button>
+      </div>
+      <figcaption class="demo-caption">Real Tracery results in Shaded style, straight from the photo.</figcaption>
       </figure>
     </div>
 
@@ -152,6 +157,34 @@
   <script>
     // If Tally's script is blocked, load the iframe directly.
     setTimeout(function () { var f = document.getElementById('tally'); if (!f.src) f.src = f.getAttribute('data-tally-src'); }, 3000);
+  </script>
+  <script>
+    // Hero examples: rotate every 4.5 s until someone taps a choice.
+    (function () {
+      var ex = {
+        lion: ["Black and white photo of a lion's face", "The lion as a shaded tattoo stencil in purple transfer ink"],
+        woman: ["Black and white portrait photo of a woman", "The portrait as a shaded tattoo stencil in purple transfer ink"],
+        oldman: ["Black and white photo of an old man with a long beard", "The bearded man as a shaded tattoo stencil in purple transfer ink"]
+      };
+      var keys = Object.keys(ex), i = 0, timer;
+      var photo = document.getElementById('demo-photo'), stencil = document.getElementById('demo-stencil');
+      var demo = document.getElementById('demo'), btns = document.querySelectorAll('.demo-picker button');
+      keys.forEach(function (k) { new Image().src = '/img/' + k + '-photo.jpg'; new Image().src = '/img/' + k + '-stencil.jpg'; });
+      function show(k) {
+        i = keys.indexOf(k);
+        demo.classList.add('swap');
+        setTimeout(function () {
+          photo.src = '/img/' + k + '-photo.jpg'; photo.alt = ex[k][0];
+          stencil.src = '/img/' + k + '-stencil.jpg'; stencil.alt = ex[k][1];
+          demo.classList.remove('swap');
+        }, 220);
+        btns.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.ex === k ? 'true' : 'false'); });
+      }
+      btns.forEach(function (b) { b.addEventListener('click', function () { clearInterval(timer); show(b.dataset.ex); }); });
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        timer = setInterval(function () { show(keys[(i + 1) % keys.length]); }, 4500);
+      }
+    })();
   </script>
 </body>
 </html>
