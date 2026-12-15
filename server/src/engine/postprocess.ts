@@ -3,7 +3,7 @@
  * removed, solid black areas opened up, thin lines thickened so they survive
  * thermal transfer (without closing dotted guides or hatching), cropped.
  */
-import { cropToInk, dilate, dilateKeepGaps, erode, inkRatio, labelComponents, removeSpecks, toGray, type Mask } from './raster.js';
+import { blur, cropToInk, dilate, dilateKeepGaps, erode, inkRatio, labelComponents, removeSpecks, toGray, type Gray, type Mask } from './raster.js';
 import type { LineWeight, StencilStyle } from './types.js';
 
 const SIZE = 2400;
@@ -73,6 +73,51 @@ export function boldenDots(mask: Mask): Mask {
   return { data: out, width: w, height: h };
 }
 
+// Ink detection (px at 2400). A line always has white paper within PAPER_NEAR px and is darker than its surroundings;
+// a grey wash (leftover photo background, a soft shadow) has neither, so it is not ink.
+const INK_MAX = 160;
+const SOLID_INK = 70; // pupils, nostrils and other truly black marks always count
+const PAPER = 215;
+const PAPER_NEAR = 4;
+const DARKER_THAN_AROUND = 20;
+
+/** Ink mask from the AI drawing, ignoring grey washes the model left behind (background, soft shadows). */
+export async function inkMask(g: Gray): Promise<Mask> {
+  const n = g.width * g.height;
+  const paper = new Uint8Array(n);
+  for (let i = 0; i < n; i++) paper[i] = g.data[i] >= PAPER ? 1 : 0;
+  const paperNear = dilate({ data: paper, width: g.width, height: g.height }, PAPER_NEAR).data;
+  const around = (await blur(g, 6)).data;
+  const ink = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = g.data[i];
+    ink[i] = v < SOLID_INK || (v < INK_MAX && paperNear[i] && v <= around[i] - DARKER_THAN_AROUND) ? 1 : 0;
+  }
+  return { data: ink, width: g.width, height: g.height };
+}
+
+// Stray specks: tiny groups of ink this far (share of the long side) from everything else, with under this share of all ink.
+const STRAY_GAP = 0.01;
+const STRAY_SHARE = 0.003;
+
+/** Drops tiny bits of ink floating well away from the design (leftover background specks). */
+export function removeStrays(mask: Mask): Mask {
+  const { width: w, height: h } = mask;
+  const S = 4, sw = Math.ceil(w / S), sh = Math.ceil(h / S);
+  const at = (i: number) => (((i / w) | 0) / S | 0) * sw + ((i % w) / S | 0);
+  const small = new Uint8Array(sw * sh);
+  let total = 0;
+  for (let i = 0; i < mask.data.length; i++) if (mask.data[i]) { small[at(i)] = 1; total++; }
+  const { labels, sizes } = labelComponents(dilate({ data: small, width: sw, height: sh }, Math.max(1, Math.round((STRAY_GAP * Math.max(w, h)) / S))));
+  const ink = new Array(sizes.length).fill(0);
+  for (let i = 0; i < mask.data.length; i++) if (mask.data[i]) ink[labels[at(i)]]++;
+  const drop = (l: number) => l > 0 && ink[l] < STRAY_SHARE * total;
+  if (!ink.some((_, l) => drop(l))) return mask;
+  const out = new Uint8Array(mask.data);
+  for (let i = 0; i < out.length; i++) if (out[i] && drop(labels[at(i)])) out[i] = 0;
+  return { data: out, width: w, height: h };
+}
+
 /**
  * Finds solid black areas and opens them up. Shaded: interior becomes
  * cross-hatching. Outline: interior is cleared, keeping the shape's outline.
@@ -113,15 +158,14 @@ export function openSolidAreas(mask: Mask, style: StencilStyle): { mask: Mask; c
 export async function cleanAiDrawing(png: Buffer, weight: LineWeight, style: StencilStyle = 'outline', portrait = false): Promise<Mask> {
   const g = await toGray(png, SIZE);
   const n = g.width * g.height;
-  const ink = new Uint8Array(n);
-  for (let i = 0; i < n; i++) ink[i] = g.data[i] < 160 ? 1 : 0;
-  let mask: Mask = { data: ink, width: g.width, height: g.height };
+  let mask = await inkMask(g);
   const ratio = inkRatio(mask);
   // Blank, or mostly filled in (the model returned a photo): not a stencil.
   if (ratio < 0.002 || ratio > 0.5) throw new UnusableDrawing(`ink ratio ${ratio.toFixed(3)}`);
   // Dotted guides are made of 5-40 px dots at this size, so only true noise goes.
   mask = removeSpecks(mask, Math.max(3, Math.round(n / 1_500_000)));
   mask = openSolidAreas(mask, style).mask;
+  mask = removeStrays(mask);
   if (inkRatio(mask) > 0.4) throw new UnusableDrawing(`ink ratio after clean-up ${inkRatio(mask).toFixed(3)}`);
   // Hatching is already dense: shaded stencils grow one step less so shadows stay light enough to read.
   mask = dilateKeepGaps(mask, style === 'shaded' ? GROW[weight] - 1 : GROW[weight], MIN_GAP);
