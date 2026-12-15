@@ -65,7 +65,15 @@ h1, h2, h3, .wordmark {
 .card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .card.photo:has(img) { background: #111; }
 .demo-wrap { margin: 0; }
-.demo-caption { margin: 44px 0 0; color: var(--muted); font-size: 14px; text-align: center; }
+.card img { transition: opacity .22s ease; }
+.demo.swap .card img { opacity: 0; }
+.demo-picker { display: flex; justify-content: center; gap: 8px; margin-top: 48px; }
+.demo-picker button {
+  font: 600 14px/1 "Inter", system-ui, sans-serif; padding: 9px 16px; border-radius: 999px; cursor: pointer;
+  background: transparent; color: var(--bone); border: 1px solid var(--line);
+}
+.demo-picker button[aria-pressed="true"] { background: var(--accent); color: var(--ink); border-color: var(--accent); }
+.demo-caption { margin: 14px 0 0; color: var(--muted); font-size: 14px; text-align: center; }
 .card.stencil .tag { background: var(--stencil); color: #fff; }
 .arrow {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
