@@ -87,17 +87,17 @@ export default function AddPhoto() {
       />
       <View style={{ gap: 6 }}>
         <T.Display accessibilityRole="header" style={{ fontSize: 28, lineHeight: 31 }}>Add a photo</T.Display>
-        <T.Body>Photos, sketches, flash or lettering. Anything you&apos;d tattoo.</T.Body>
+        <T.Body>Found a design online? Save it, then upload it here. Photos, sketches, flash or lettering all work.</T.Body>
       </View>
 
       {busy ? (
         <View style={styles.busy}><ActivityIndicator color={colors.accent} /><T.Small>Opening photo…</T.Small></View>
       ) : (
         <>
-          <Source icon="camera" title="Snap a photo" subtitle="Use the camera" onPress={snap} big />
+          <Source icon="photos" title="Upload a photo" subtitle="Saved images, screenshots, Pinterest finds" onPress={library} big />
           <View style={{ flexDirection: 'row', gap: 12 }}>
-            <Source icon="photos" title="Photo library" onPress={library} />
             <Source icon="file" title="Files" onPress={files} />
+            <Source icon="camera" title="Camera" onPress={snap} />
           </View>
         </>
       )}
