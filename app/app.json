@@ -2,6 +2,7 @@
   "expo": {
     "name": "Tracery",
     "slug": "tracery",
+    "owner": "gettracery",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -59,6 +60,11 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
-    "backgroundColor": "#0F0E0D"
+    "backgroundColor": "#0F0E0D",
+    "extra": {
+      "eas": {
+        "projectId": "71d512e2-2058-4dd0-a735-59724fab93f2"
+      }
+    }
   }
 }
