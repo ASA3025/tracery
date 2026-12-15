@@ -30,6 +30,16 @@ export function configurePurchases(appUserID: string) {
 
 export class PurchaseCancelled extends Error {}
 
+/**
+ * Simulated purchases are for development builds only. TestFlight and store builds
+ * (__DEV__ false) never grant a plan or top-up without a real store purchase.
+ */
+const simulate = __DEV__ && !purchasesEnabled;
+
+function notLiveYet(): never {
+  throw new Error('Payments are not live yet. Plans and top-ups will be available soon.');
+}
+
 const products = new Map<string, PurchasesStoreProduct>();
 
 /** Localised prices from the store, falling back to the UK prices in plans.ts. */
@@ -80,14 +90,15 @@ const nextMonth = () => {
   return d.toISOString();
 };
 
-async function refreshFromServer(simulate: () => Promise<{ account: Partial<Account> }>) {
-  const res = purchasesEnabled ? await api.syncPurchases() : await simulate();
+async function refreshFromServer(devFallback: () => Promise<{ account: Partial<Account> }>) {
+  const res = purchasesEnabled ? await api.syncPurchases() : await devFallback();
   useStore.getState().updateAccount(res.account);
 }
 
 export async function subscribe(planId: PlanId) {
   const plan = planById(planId)!;
-  if (isDemoMode && !purchasesEnabled) {
+  if (!purchasesEnabled && !simulate) notLiveYet();
+  if (isDemoMode && simulate) {
     const pool = plan.monthlyStencils * plan.artists; // Studio: 2 artists × 120 share one pool for now
     simulateLocally(() => ({
       plan: planId,
@@ -103,7 +114,8 @@ export async function subscribe(planId: PlanId) {
 }
 
 export async function buyTopUp() {
-  if (isDemoMode && !purchasesEnabled) {
+  if (!purchasesEnabled && !simulate) notLiveYet();
+  if (isDemoMode && simulate) {
     simulateLocally((a) => ({ creditsLeft: a.creditsLeft + TOP_UP.stencils, creditsTotal: a.creditsTotal + TOP_UP.stencils }));
     return;
   }

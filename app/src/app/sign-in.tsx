@@ -19,8 +19,11 @@ export default function SignIn() {
   }, []);
 
   const done = () => {
+    const wasOnboarded = useStore.getState().onboarded;
     setOnboarded(true);
-    router.replace('/(tabs)');
+    // Signed in from inside the app (e.g. before buying a plan): go back to where they were.
+    if (wasOnboarded && router.canGoBack()) router.back();
+    else router.replace('/(tabs)');
   };
 
   const run = async (key: string, fn: () => Promise<void>) => {

@@ -36,6 +36,10 @@ function apply(token: string | null, account: Partial<Account>, via: Account['si
 export async function bootstrapSession() {
   const { account } = useStore.getState();
   if (isDemoMode) {
+    // Earlier test builds simulated purchases; take back any plan or credits granted that way.
+    if (!__DEV__ && (account.plan || account.creditsTotal > 0)) {
+      useStore.getState().updateAccount({ plan: null, creditsLeft: 0, creditsTotal: 0, resetsAt: null, renewsAt: null });
+    }
     if (!account.userId) apply(null, { userId: `demo-${await installId()}` }, account.signedInWith ?? 'guest');
     return;
   }

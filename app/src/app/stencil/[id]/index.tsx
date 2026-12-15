@@ -2,6 +2,7 @@ import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 
+import { CollectionPicker } from '@/components/CollectionPicker';
 import { BeforeAfter } from '@/components/StencilView';
 import { Button, Chip, IconButton, Pill, Screen, T, TopBar } from '@/components/ui';
 import { useDraft } from '@/lib/draft';
@@ -15,6 +16,9 @@ export default function Preview() {
   const account = useStore((st) => st.account);
   const removeStencil = useStore((st) => st.removeStencil);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const allCollections = useStore((st) => st.collections);
+  const collectionNames = allCollections.filter((c) => s?.collections?.includes(c.id)).map((c) => c.name);
   if (!s) return <Redirect href="/(tabs)" />;
 
   const subscribed = isSubscribed(account);
@@ -28,7 +32,7 @@ export default function Preview() {
       weight: s.weight,
       portrait: s.portrait,
       detail: nextDetail,
-      subject: s.name.split(',')[0] ?? null,
+      subject: /^(Untitled|New )/.test(s.name) ? null : (s.name.split(',')[0] ?? null),
       category: s.category,
       analyzed: true,
     });
@@ -96,6 +100,12 @@ export default function Preview() {
       ) : (
         <T.Body>Drag across the image to compare. Touch up any stray lines, then print at true size.</T.Body>
       )}
+      <Button
+        variant="secondary"
+        title={collectionNames.length ? `In: ${collectionNames.join(', ')}` : 'Add to collection'}
+        onPress={() => setPicking(true)}
+      />
+      <CollectionPicker stencilId={s.id} visible={picking} onClose={() => setPicking(false)} />
     </Screen>
   );
 }

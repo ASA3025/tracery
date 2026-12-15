@@ -8,9 +8,13 @@ export type Category = 'Flowers' | 'Portraits' | 'Lettering' | 'Geometric' | 'Ot
 /** Which engine drew the stencil. Never shown to users. */
 export type Engine = 'ai' | 'tracer';
 
+export type Collection = { id: string; name: string };
+
 export type Stencil = {
   id: string;
   name: string;
+  /** Ids of the artist's own collections this stencil is in. */
+  collections?: string[];
   category: Category;
   style: StencilStyle;
   weight: LineWeight;

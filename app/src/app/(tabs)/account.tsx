@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Card, Group, IconButton, Row, Screen, T, UsageMeter } from '@/components/ui';
 import { planById, TOP_UP } from '@/lib/plans';
@@ -76,12 +76,29 @@ export default function Account() {
         </Card>
       )}
 
-      <Group>
+      <Group title="Subscription">
         <Row label="Plan" value={plan ? `${plan.name} ${plan.price}/mo${account.renewsAt ? ` · renews ${date(account.renewsAt)}` : ''}` : 'Free'} />
-        {subscribed && purchasesEnabled ? <Row label="Manage subscription" onPress={() => run('manage', manageSubscription)} /> : null}
-        <Row label="Restore purchases" onPress={() => run('restore', restore, 'Purchases restored')} />
+        <Row label={subscribed ? 'Change plan' : 'See plans'} onPress={() => router.push('/paywall')} />
+        {subscribed ? (
+          <Row
+            label="Cancel subscription"
+            onPress={() =>
+              purchasesEnabled
+                ? run('manage', manageSubscription)
+                : Alert.alert('Cancel subscription', 'Subscriptions are managed in your Apple ID settings: Settings > your name > Subscriptions.')
+            }
+          />
+        ) : null}
+      </Group>
+
+      <Group>
         <Row label="Settings" onPress={() => router.push('/settings')} />
       </Group>
+
+      <Pressable accessibilityRole="button" onPress={() => run('restore', restore, 'Purchases restored')} hitSlop={8} style={{ alignSelf: 'center' }}>
+        <Text style={styles.restore}>Restore purchases</Text>
+      </Pressable>
+      <T.Small style={{ textAlign: 'center', marginTop: -8 }}>Reinstalled or on a new phone? This brings back a plan you already pay for.</T.Small>
     </Screen>
   );
 }
@@ -92,4 +109,5 @@ const styles = StyleSheet.create({
   avatar: { width: 52, height: 52, borderRadius: 26, backgroundColor: colors.accentWash, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontFamily: fonts.display, fontSize: 22, color: colors.accentSoft },
   topUp: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  restore: { fontFamily: fonts.body, fontSize: 13, color: colors.subtle, textDecorationLine: 'underline' },
 });

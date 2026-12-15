@@ -1,7 +1,9 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActionSheetIOS, Alert, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { NameModal } from '@/components/NameModal';
 
 import { RoseArt } from '@/components/Art';
 import { Button, Card, Chip, IconButton, Screen, T, UsageMeter } from '@/components/ui';
@@ -9,9 +11,7 @@ import { useDraft } from '@/lib/draft';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
 import { config } from '@/lib/config';
 import { colors, fonts } from '@/lib/theme';
-import type { Category, Stencil } from '@/lib/types';
-
-const FILTERS: ('All' | Category)[] = ['All', 'Flowers', 'Portraits', 'Lettering', 'Geometric', 'Other'];
+import type { Stencil } from '@/lib/types';
 
 const when = (t: number) => {
   const d = new Date(t);
@@ -26,8 +26,37 @@ export default function Library() {
   const stencils = useStore((s) => s.stencils);
   const account = useStore((s) => s.account);
   const units = useStore((s) => s.settings.units);
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]>('All');
-  const items = useMemo(() => stencils.filter((s) => filter === 'All' || s.category === filter), [stencils, filter]);
+  const collections = useStore((s) => s.collections);
+  const addCollection = useStore((s) => s.addCollection);
+  const renameCollection = useStore((s) => s.renameCollection);
+  const deleteCollection = useStore((s) => s.deleteCollection);
+  const [filter, setFilter] = useState<string>('all');
+  const [naming, setNaming] = useState<{ id: string | null; name: string } | null>(null);
+  const active = collections.find((c) => c.id === filter);
+  const items = useMemo(
+    () => (active ? stencils.filter((s) => s.collections?.includes(active.id)) : stencils),
+    [stencils, active],
+  );
+
+  const editCollection = (id: string, name: string) => {
+    const del = () =>
+      Alert.alert(`Delete "${name}"?`, 'The stencils stay in your library.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => { deleteCollection(id); setFilter('all'); } },
+      ]);
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        { title: name, options: ['Rename', 'Delete collection', 'Cancel'], destructiveButtonIndex: 1, cancelButtonIndex: 2 },
+        (i) => (i === 0 ? setNaming({ id, name }) : i === 1 ? del() : undefined),
+      );
+    } else {
+      Alert.alert(name, undefined, [
+        { text: 'Rename', onPress: () => setNaming({ id, name }) },
+        { text: 'Delete', style: 'destructive', onPress: del },
+        { text: 'Cancel', style: 'cancel' },
+      ]);
+    }
+  };
   const subscribed = isSubscribed(account);
 
   const startNew = () => {
@@ -55,7 +84,11 @@ export default function Library() {
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters} style={{ flexGrow: 0 }}>
-        {FILTERS.map((f) => <Chip key={f} label={f} on={f === filter} onPress={() => setFilter(f)} />)}
+        <Chip label="All" on={!active} onPress={() => setFilter('all')} />
+        {collections.map((c) => (
+          <Chip key={c.id} label={c.name} on={c.id === filter} onPress={() => setFilter(c.id)} onLongPress={() => editCollection(c.id, c.name)} />
+        ))}
+        <Chip label="+ New collection" on={false} onPress={() => setNaming({ id: null, name: '' })} />
       </ScrollView>
 
       {stencils.length === 0 ? (
@@ -73,9 +106,26 @@ export default function Library() {
           columnWrapperStyle={{ gap: 12 }}
           contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24, gap: 12 }}
           renderItem={({ item }) => <Tile s={item} units={units} />}
-          ListEmptyComponent={<T.Small style={{ textAlign: 'center', marginTop: 24 }}>Nothing in {filter} yet.</T.Small>}
+          ListEmptyComponent={
+            <T.Small style={{ textAlign: 'center', marginTop: 24 }}>
+              Nothing in {active?.name ?? 'this collection'} yet. Open a stencil and tap Add to collection.
+            </T.Small>
+          }
         />
       )}
+
+      <NameModal
+        visible={naming !== null}
+        title={naming?.id ? 'Rename collection' : 'New collection'}
+        initial={naming?.name ?? ''}
+        placeholder="e.g. Flash sheet, Client: Sam, Roses"
+        onCancel={() => setNaming(null)}
+        onSave={(name) => {
+          if (naming?.id) renameCollection(naming.id, name);
+          else setFilter(addCollection(name));
+          setNaming(null);
+        }}
+      />
     </Screen>
   );
 }

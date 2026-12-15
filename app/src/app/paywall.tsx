@@ -38,6 +38,14 @@ export default function Paywall() {
   };
 
   const buy = async () => {
+    const { signedInWith } = useStore.getState().account;
+    if (!signedInWith || signedInWith === 'guest') {
+      Alert.alert('Sign in first', 'Make an account so your plan and stencils are safe if you change phones.', [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Sign in', onPress: () => router.push('/sign-in') },
+      ]);
+      return;
+    }
     setBusy('buy');
     try {
       await subscribe(plan);
