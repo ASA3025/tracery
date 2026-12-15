@@ -164,6 +164,12 @@ test('several drawings: the judge picks one, a missing object triggers one more 
   assert.deepEqual(judged, [2, 3]);
 
   calls = 0;
+  judged = [];
+  await bestDrawing(photo, opts, draw, async (_p, ds) => (judged.push(ds.length), { best: 0, missing: [], likeness: judged.length > 1 }), 2);
+  assert.equal(calls, 3, 'one extra drawing when the pick changes the face (gaze, angle, expression)');
+  assert.deepEqual(judged, [2, 3]);
+
+  calls = 0;
   const r3 = await bestDrawing(photo, opts, draw, async () => { throw new Error('judge down'); }, 2);
   assert.equal(r3.png, drawings[0]);
 
@@ -184,4 +190,13 @@ test('Simple detail asks for fewer lines, Detailed keeps the full shading map', 
 test('Simple tracer still draws the subject', async () => {
   const simple = inkRatio(await trace(await samplePhoto(), { style: 'outline', weight: 'Medium', portrait: false, detail: 'simple' }));
   assert.ok(simple > 0.005, `simple ink ${simple}`);
+});
+
+test('portrait prompts ask for the same gaze and tone-following shading; portrait dots stay fine', async () => {
+  const outline = stencilPrompt({ style: 'outline', weight: 'Fine', portrait: true, detail: 'detailed' });
+  const shaded = stencilPrompt({ style: 'shaded', weight: 'Fine', portrait: true, detail: 'detailed' });
+  for (const p of [outline, shaded]) assert.ok(/same direction as in the photo/.test(p));
+  assert.ok(/contour lines/.test(outline) && /eye sockets/.test(outline));
+  assert.ok(/follow how dark the photo is/.test(shaded) && /cross-hatching/.test(shaded));
+  assert.ok(!/bold rows/.test(outline));
 });

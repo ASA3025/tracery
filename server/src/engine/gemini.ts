@@ -43,6 +43,7 @@ export function stencilPrompt(opts: StencilOptions): string {
   if (opts.portrait) {
     lines.push(
       'This is a portrait. Keep the likeness exactly: eye shape, pupils and highlights, brows, nose, lips and face outline.',
+      'The eyes must look in exactly the same direction as in the photo (check where the pupils sit), with the same head angle, tilt and expression. Keep every wrinkle, freckle cluster and fold in its place.',
       'For hair or fur, draw the main flow with directional strands instead of filling it in.',
       opts.detail === 'simple'
         ? 'Draw hair, beards and fur as a few long, flowing locks with a handful of strands each, not every strand.'
@@ -58,8 +59,11 @@ export function stencilPrompt(opts: StencilOptions): string {
   } else if (opts.style === 'shaded') {
     lines.push(
       'Draw thin, crisp, even-weight SOLID lines for contours and main feature edges.',
-      'Render shadows with very fine, light, airy hatching: thin parallel strokes that curve with the form, spaced well apart in mid-tones and closer together only in the deepest shadows, with cross-hatching kept for the very darkest spots.',
-      'The overall stencil should look light and open, mostly white paper, like a delicate pen study, so it transfers cleanly and the artist can build up shading on skin.',
+      'Render the light and shade of the photo with fine engraving-style hatching: thin parallel strokes that curve with the form. The spacing of the strokes must follow how dark the photo is: lit areas stay white paper, mid-tones get light, well-spaced strokes, shadows get closer strokes, and the deepest shadows get close cross-hatching so they clearly read as dark.',
+      opts.portrait
+        ? 'On faces, hatch every shadow the photo shows: the eye sockets and under the brows, the shadow side of the nose and under it, the shadow side of the face and under the cheekbones, under the lower lip, under the jaw and the neck shadow. In hair, beards and fur, put the dark hatching between the locks and in the shadowed side. The tonal range of the photo must be readable from the hatching density alone.'
+        : 'The tonal range of the photo must be readable from the hatching density alone.',
+      'Keep the strokes thin with clear white gaps between them, so the stencil transfers cleanly and the artist can build up shading on skin.',
       'Never fill any area with solid black, even dark objects, black fur or black patterns: draw them as hatching with white gaps instead. Only the pupils may be solid. Leave highlights completely empty.',
       'Mark the edges of highlights and light zones with dotted lines made of small separate dots.',
       'If the subject is flat graphic art such as lettering, a logo or a geometric pattern, draw it as clean solid outlines only.',
@@ -78,11 +82,14 @@ export function stencilPrompt(opts: StencilOptions): string {
       'If the subject is flat graphic art such as lettering, a logo, a mandala or a geometric pattern, copy its lines exactly as solid lines, keep its solid dots as solid dots, and do not add any dotted lines.',
       'Otherwise use two kinds of line.',
       'SOLID lines: thin, crisp and even in weight, for the outer contour, every main feature edge, and important inner detail such as eyes, lips, hair or fur flow strands, markings and folds.',
-      'DOTTED lines: bold rows of evenly spaced, clearly separated round dots, each dot about as wide as the solid lines, that map out the shading for the artist.',
-      'Draw the dotted lines as a full shading map, the way top stencil artists do, not just along edges:',
+      'DOTTED lines: fine rows of small, evenly spaced, clearly separated round dots that map out the shading for the artist, like the contour lines on a map.',
+      'Draw the dotted lines as a full shading map, the way top realism stencil artists do, not just along edges:',
       '(1) outline every shadow shape and every dark marking or patch, and trace the borders between light, mid and dark tones;',
-      '(2) inside each shaded form, add one or two dotted lines running parallel to its edge, about a quarter of the way in, to show how far the shading fades into the form (inside petals, leaves, wings, folds and muscles);',
-      '(3) across large tonal areas, add dotted flow lines that follow the form: down hair masses between the solid strands, across cheeks, under cheekbones, around eye sockets, along the sides of the nose, under the lower lip, along the jaw and the neck shadow, and across fur in the direction it grows.',
+      '(2) add more dotted contour lines inside each shaded area, running parallel to each other and following the curve of the form, closer together where the photo gets darker, so the spacing of the dotted lines shows how the shading builds up (inside petals, leaves, wings, folds and muscles);',
+      opts.portrait
+        ? '(3) on faces, wrap flowing dotted contours around the forms: across the forehead, around the eye sockets and under the brows, down the cheeks and under the cheekbones, along the sides of the nose, around the mouth and under the lower lip, along the jaw and the neck shadow; in hair, beards and fur, run dotted lines between the solid strands in the darker parts, in the direction of growth.'
+        : '(3) across large tonal areas, add dotted flow lines that follow the form, and across fur or hair in the direction it grows.',
+      'Every dotted line stays inside the subject’s outline: none in the background.',
       'Dark or black parts of the subject (black wings, black fur, dark clothing, shadows) stay white paper, mapped with dotted lines: never fill them and never shade them grey.',
       'Every area that would be shaded in the finished tattoo should be bounded and crossed by dotted lines. Leave the brightest highlights empty. Never use dotted lines for something that should be a solid outline.',
       'Only draw lines for edges, markings and tones that are actually visible in the photo: do not add texture, patterns, scales, veins or decoration that is not there.',
@@ -186,7 +193,7 @@ export async function analyzePhoto(photoJpeg: Buffer): Promise<Analysis> {
   };
 }
 
-export type Verdict = { best: number; missing: string[] };
+export type Verdict = { best: number; missing: string[]; likeness?: boolean };
 
 /**
  * Shows the photo and the candidate drawings to a vision model and asks which
@@ -200,8 +207,10 @@ export async function judgeStencils(photoJpeg: Buffer, drawings: Buffer[]): Prom
         `The first image is a photo. The next ${drawings.length} images are candidate tattoo stencils drawn from it, numbered 1 to ${drawings.length}. ` +
         'Pick the one a professional tattoo artist would rather print. Judge, in this order: ' +
         '(1) nothing important from the photo is missing (every main object, limb, accessory and feature); ' +
-        '(2) likeness and correct proportions; (3) nothing invented that is not in the photo; ' +
-        '(4) clean, confident linework with readable dotted shading guides or hatching, no grey tones and no messy scribbles. ' +
+        '(2) likeness: same face shape, same eye direction (where the pupils point), same head angle and expression, correct proportions; (3) nothing invented that is not in the photo; ' +
+        '(4) the shading guides or hatching follow where the photo is light and dark, so the shadows read clearly; ' +
+        '(5) clean, confident linework, no dotted lines in the background, no grey tones and no messy scribbles. ' +
+        'Set likeness to false if your pick changes where a face is looking, its head angle or its expression, or clearly changes who it looks like; otherwise true (also true when there is no face). ' +
         'Then list only MAJOR things your pick leaves out: a whole person, animal or large object that is part of the main subject (for example a held helmet, a second face, an arm). ' +
         'Ignore the background, small details, text, patches and anything cut off at the photo edge. Usually this list is empty.',
     },
@@ -216,8 +225,8 @@ export async function judgeStencils(photoJpeg: Buffer, drawings: Buffer[]): Prom
         responseMimeType: 'application/json',
         responseSchema: {
           type: 'OBJECT',
-          properties: { best: { type: 'INTEGER' }, missing: { type: 'ARRAY', items: { type: 'STRING' } } },
-          required: ['best', 'missing'],
+          properties: { best: { type: 'INTEGER' }, missing: { type: 'ARRAY', items: { type: 'STRING' } }, likeness: { type: 'BOOLEAN' } },
+          required: ['best', 'missing', 'likeness'],
         },
       },
     },
@@ -226,5 +235,5 @@ export async function judgeStencils(photoJpeg: Buffer, drawings: Buffer[]): Prom
   const parsed = JSON.parse(json?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}');
   const best = Number(parsed.best) - 1;
   if (!Number.isInteger(best) || best < 0 || best >= drawings.length) throw new AiFailed('judge gave no valid pick');
-  return { best, missing: Array.isArray(parsed.missing) ? parsed.missing.map(String).slice(0, 5) : [] };
+  return { best, missing: Array.isArray(parsed.missing) ? parsed.missing.map(String).slice(0, 5) : [], likeness: parsed.likeness !== false };
 }

@@ -42,8 +42,8 @@ export async function greyShare(png: Buffer): Promise<number> {
   return grey / dark.length;
 }
 
-/** Makes dotted guides read clearly at print size: small, compact ink pieces grow one more step (gap-safe). */
-export function boldenDots(mask: Mask): Mask {
+/** Per-pixel flag for ink that belongs to a dot (a small, compact piece of ink). */
+function dotPixels(mask: Mask): { dots: Uint8Array; any: boolean } {
   const { width: w, height: h } = mask;
   const { labels, sizes } = labelComponents(mask);
   const x0 = new Int32Array(sizes.length).fill(w), x1 = new Int32Array(sizes.length).fill(-1);
@@ -58,6 +58,13 @@ export function boldenDots(mask: Mask): Mask {
   const dots = new Uint8Array(labels.length);
   let any = false;
   for (let i = 0; i < labels.length; i++) if (labels[i] && isDot(labels[i])) { dots[i] = 1; any = true; }
+  return { dots, any };
+}
+
+/** Makes dotted guides read clearly at print size: small, compact ink pieces grow one more step (gap-safe). */
+export function boldenDots(mask: Mask): Mask {
+  const { width: w, height: h } = mask;
+  const { dots, any } = dotPixels(mask);
   if (!any) return mask;
   const near = dilate({ data: dots, width: w, height: h }, 1).data;
   const grown = dilateKeepGaps(mask, 1, MIN_GAP).data;
@@ -103,7 +110,7 @@ export function openSolidAreas(mask: Mask, style: StencilStyle): { mask: Mask; c
   return { mask: { data: out, width: w, height: h }, converted: converted / Math.max(1, inkRatio(mask) * n) };
 }
 
-export async function cleanAiDrawing(png: Buffer, weight: LineWeight, style: StencilStyle = 'outline'): Promise<Mask> {
+export async function cleanAiDrawing(png: Buffer, weight: LineWeight, style: StencilStyle = 'outline', portrait = false): Promise<Mask> {
   const g = await toGray(png, SIZE);
   const n = g.width * g.height;
   const ink = new Uint8Array(n);
@@ -118,6 +125,9 @@ export async function cleanAiDrawing(png: Buffer, weight: LineWeight, style: Ste
   if (inkRatio(mask) > 0.4) throw new UnusableDrawing(`ink ratio after clean-up ${inkRatio(mask).toFixed(3)}`);
   // Hatching is already dense: shaded stencils grow one step less so shadows stay light enough to read.
   mask = dilateKeepGaps(mask, style === 'shaded' ? GROW[weight] - 1 : GROW[weight], MIN_GAP);
-  if (style === 'outline') mask = boldenDots(mask);
+  if (style === 'outline') {
+    // Realism needs fine dotted contours (the look artists asked for); bold dots stay for flash and simple subjects.
+    if (!portrait) mask = boldenDots(mask);
+  }
   return cropToInk(mask);
 }

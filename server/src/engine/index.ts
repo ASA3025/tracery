@@ -35,7 +35,7 @@ type Candidate = { png: Buffer; grey: number };
 /**
  * Makes `n` drawings in parallel and keeps the best: drawings shaded in grey
  * are dropped, then a vision model picks the most faithful, cleanest one. If
- * its pick still leaves something important out (or every drawing is grey),
+ * its pick still leaves something important out, changes a face, or every drawing is grey,
  * one more drawing is made and judged with the rest. Judging problems never
  * fail the stencil: the cleanest drawing is used instead.
  */
@@ -47,20 +47,21 @@ export async function bestDrawing(photo: Buffer, opts: StencilOptions, draw: typ
     if (!ok.length) throw (settled[0] as PromiseRejectedResult).reason;
     return ok;
   };
-  const pick = async (all: Candidate[]): Promise<{ c: Candidate; missing: string[] }> => {
+  const pick = async (all: Candidate[]): Promise<{ c: Candidate; missing: string[]; likeness: boolean }> => {
     const clean = all.filter((c) => c.grey <= GREY_LIMIT);
     const pool = clean.length ? clean : [...all].sort((a, b) => a.grey - b.grey).slice(0, 1);
-    if (pool.length === 1) return { c: pool[0], missing: [] };
+    if (pool.length === 1) return { c: pool[0], missing: [], likeness: true };
     try {
       const v = await judge(photo, pool.map((c) => c.png));
-      return { c: pool[v.best], missing: v.missing };
+      return { c: pool[v.best], missing: v.missing, likeness: v.likeness !== false };
     } catch {
-      return { c: pool[0], missing: [] };
+      return { c: pool[0], missing: [], likeness: true };
     }
   };
   let all = await make(n);
-  let { c, missing } = await pick(all);
-  if (missing.length || c.grey > GREY_LIMIT) {
+  let { c, missing, likeness } = await pick(all);
+  // One more drawing when the pick leaves something out, changes a face (gaze, angle, expression) or is shaded grey.
+  if (missing.length || !likeness || c.grey > GREY_LIMIT) {
     const extra = await make(1).catch(() => [] as Candidate[]);
     if (extra.length) {
       all = [...all, ...extra];
@@ -82,7 +83,7 @@ export async function makeStencilImage(
   if (useAi && aiConfigured()) {
     try {
       const { png, drawings } = await bestDrawing(photo, opts, draw, judge, candidates);
-      const mask = await cleanAiDrawing(png, opts.weight, opts.style);
+      const mask = await cleanAiDrawing(png, opts.weight, opts.style, opts.portrait);
       return { png: await maskToPng(mask), width: mask.width, height: mask.height, engine: 'ai', drawings };
     } catch (e) {
       if (!(e instanceof AiRefused || e instanceof AiFailed || e instanceof UnusableDrawing || (e as Error).name === 'TimeoutError')) throw e;
