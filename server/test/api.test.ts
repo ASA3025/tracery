@@ -9,6 +9,7 @@ import { AiRefused } from '../src/engine/gemini.js';
 import { sampleDrawing, samplePhoto } from './helpers.js';
 
 let aiCalls = 0;
+const sent: { to: string; text: string }[] = [];
 let refuse = false;
 const app = createApp({
   draw: async () => {
@@ -17,12 +18,20 @@ const app = createApp({
     return sampleDrawing();
   },
   analyze: async () => ({ subject: 'Rose', category: 'Flowers', portrait: false }),
+  mail: async (to, _subject, text) => {
+    sent.push({ to, text });
+  },
+  mailReady: () => true,
 });
+
+const postJson = (path: string, body: unknown) =>
+  app.request(path, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
 
 beforeEach(() => {
   resetDb();
   aiCalls = 0;
   refuse = false;
+  sent.length = 0;
 });
 
 async function guest(installId = 'install-123456') {
@@ -68,23 +77,25 @@ test('free trial: AI stencil is watermarked, costs one free stencil, clean file 
   assert.equal(unlock.status, 402);
 });
 
-test('AI refusal falls back to the tracer and does not cost a stencil', async () => {
+test('AI refusal is retried once, then reported honestly without charging', async () => {
   const { token } = await guest();
   refuse = true;
-  const { body } = await makeStencil(token, { portrait: 'true' });
-  assert.equal(body.engine, 'tracer');
-  assert.equal(body.account.freeLeft, 3);
-  assert.ok(body.previewPng.length > 100);
+  const { status, body } = await makeStencil(token, { portrait: 'true' });
+  assert.equal(status, 503);
+  assert.equal(body.code, 'ai_failed');
+  assert.ok(aiCalls >= 2);
+  const me = await app.request('/v1/me', { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(((await me.json()) as any).account.freeLeft, 3);
 });
 
-test('out of free stencils: tracer preview, AI not called', async () => {
+test('out of free stencils: no stencil, AI not called, told to pick a plan', async () => {
   const { token } = await guest();
   for (let i = 0; i < 3; i++) await makeStencil(token);
   aiCalls = 0;
-  const { body } = await makeStencil(token);
+  const { status, body } = await makeStencil(token);
   assert.equal(aiCalls, 0);
-  assert.equal(body.engine, 'tracer');
-  assert.equal(body.watermarked, true);
+  assert.equal(status, 402);
+  assert.equal(body.code, 'no_credits');
 });
 
 test('subscribing unlocks trial stencils and new stencils come clean, using credits', async () => {
@@ -151,4 +162,46 @@ test('deleting the account removes it', async () => {
   const del = await app.request('/v1/me', { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
   assert.equal(del.status, 200);
   assert.equal((await app.request('/v1/me', { headers: { Authorization: `Bearer ${token}` } })).status, 401);
+});
+
+test('email sign-up upgrades the guest account; sign-in finds it again', async () => {
+  const g = await guest('install-email-1');
+  const up = await postJson('/v1/auth/email/signup', { email: ' Ink@Example.com ', password: 'hunter2hunter2', installId: 'install-email-1' });
+  assert.equal(up.status, 200);
+  const upBody = (await up.json()) as any;
+  assert.equal(upBody.account.userId, g.account.userId);
+  assert.equal(upBody.account.email, 'ink@example.com');
+
+  const again = await postJson('/v1/auth/email/signup', { email: 'ink@example.com', password: 'another-password' });
+  assert.equal(again.status, 409);
+
+  const wrong = await postJson('/v1/auth/email/login', { email: 'ink@example.com', password: 'nope-nope-nope' });
+  assert.equal(wrong.status, 401);
+  const right = await postJson('/v1/auth/email/login', { email: 'INK@example.com', password: 'hunter2hunter2' });
+  assert.equal(right.status, 200);
+  assert.equal(((await right.json()) as any).account.userId, g.account.userId);
+
+  const short = await postJson('/v1/auth/email/signup', { email: 'b@example.com', password: 'short' });
+  assert.equal(short.status, 400);
+});
+
+test('password reset by emailed code', async () => {
+  await postJson('/v1/auth/email/signup', { email: 'r@example.com', password: 'first-password' });
+  assert.equal((await postJson('/v1/auth/email/forgot', { email: 'nobody@example.com' })).status, 200);
+  assert.equal(sent.length, 0);
+  assert.equal((await postJson('/v1/auth/email/forgot', { email: 'r@example.com' })).status, 200);
+  const code = /(\d{6})/.exec(sent[0]!.text)![1]!;
+  const bad = await postJson('/v1/auth/email/reset', { email: 'r@example.com', code: code === '000000' ? '111111' : '000000', password: 'second-password' });
+  assert.equal(bad.status, 401);
+  const ok = await postJson('/v1/auth/email/reset', { email: 'r@example.com', code, password: 'second-password' });
+  assert.equal(ok.status, 200);
+  assert.equal((await postJson('/v1/auth/email/reset', { email: 'r@example.com', code, password: 'third-password' })).status, 401);
+  assert.equal((await postJson('/v1/auth/email/login', { email: 'r@example.com', password: 'first-password' })).status, 401);
+  assert.equal((await postJson('/v1/auth/email/login', { email: 'r@example.com', password: 'second-password' })).status, 200);
+});
+
+test('too many wrong passwords are slowed down', async () => {
+  await postJson('/v1/auth/email/signup', { email: 'l@example.com', password: 'right-password' });
+  for (let i = 0; i < 10; i++) await postJson('/v1/auth/email/login', { email: 'l@example.com', password: 'wrong-password' });
+  assert.equal((await postJson('/v1/auth/email/login', { email: 'l@example.com', password: 'right-password' })).status, 429);
 });

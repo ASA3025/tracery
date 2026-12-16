@@ -5,7 +5,6 @@ import { ActionSheetIOS, Alert, FlatList, Platform, Pressable, ScrollView, Style
 
 import { NameModal } from '@/components/NameModal';
 
-import { RoseArt } from '@/components/Art';
 import { Button, Card, Chip, IconButton, Screen, T, UsageMeter } from '@/components/ui';
 import { useDraft } from '@/lib/draft';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
@@ -93,7 +92,7 @@ export default function Library() {
 
       {stencils.length === 0 ? (
         <View style={styles.empty}>
-          <View style={styles.emptyArt}><RoseArt size={110} /></View>
+          <View style={styles.emptyArt}><Image source={require('../../../assets/images/stencils/rose-outline.jpg')} style={StyleSheet.absoluteFill} contentFit="cover" accessible={false} /></View>
           <T.Label>No stencils yet</T.Label>
           <T.Small style={{ textAlign: 'center' }}>Add a photo, sketch or flash and get a clean, print-ready stencil.</T.Small>
           <Button title="New stencil" onPress={startNew} style={{ alignSelf: 'stretch', marginTop: 8 }} />
@@ -153,5 +152,5 @@ const styles = StyleSheet.create({
   name: { fontFamily: fonts.semibold, fontSize: 14, color: colors.bone },
   meta: { fontFamily: fonts.body, fontSize: 12, color: colors.subtle },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 40 },
-  emptyArt: { width: 130, height: 150, borderRadius: 10, backgroundColor: colors.paper, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  emptyArt: { width: 130, height: 150, borderRadius: 10, backgroundColor: colors.paper, overflow: 'hidden', marginBottom: 8 },
 });

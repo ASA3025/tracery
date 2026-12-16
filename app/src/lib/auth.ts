@@ -90,7 +90,50 @@ export async function refreshSession() {
   apply(token, account, useStore.getState().account.signedInWith ?? 'guest');
 }
 
-/** Keep using the guest account on this phone (Google and email sign-in come later). */
+// ---------- Google ----------
+
+const googleIosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ?? '';
+const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '';
+
+/** Google needs its client id baked into the build (see app.config.ts). */
+export const googleSignInAvailable = () =>
+  !isDemoMode && (Platform.OS === 'ios' ? Boolean(googleIosClientId) : Platform.OS === 'android' && Boolean(googleWebClientId));
+
+export async function signInWithGoogle() {
+  // Loaded lazily so builds without Google configured never touch the native module.
+  const { GoogleSignin, isSuccessResponse } = await import('@react-native-google-signin/google-signin');
+  GoogleSignin.configure({ iosClientId: googleIosClientId || undefined, webClientId: googleWebClientId || undefined });
+  if (Platform.OS === 'android') await GoogleSignin.hasPlayServices();
+  const res = await GoogleSignin.signIn();
+  if (!isSuccessResponse(res)) throw Object.assign(new Error('Cancelled'), { code: 'ERR_REQUEST_CANCELED' });
+  const idToken = res.data.idToken;
+  if (!idToken) throw new Error('Google did not return a sign-in token');
+  const { token, account } = await api.google(idToken, await installId());
+  apply(token, { ...account, artistName: account.artistName ?? res.data.user.name ?? null }, 'google');
+}
+
+// ---------- email ----------
+
+export const emailSignInAvailable = () => !isDemoMode;
+
+export async function signUpWithEmail(email: string, password: string, name: string | null) {
+  const { token, account } = await api.emailSignUp(email.trim(), password, name, await installId());
+  apply(token, account, 'email');
+}
+
+export async function signInWithEmail(email: string, password: string) {
+  const { token, account } = await api.emailSignIn(email.trim(), password);
+  apply(token, account, 'email');
+}
+
+export const sendResetCode = (email: string) => api.emailForgot(email.trim()).then(() => undefined);
+
+export async function resetPassword(email: string, code: string, password: string) {
+  const { token, account } = await api.emailReset(email.trim(), code.trim(), password);
+  apply(token, account, 'email');
+}
+
+/** Keep using the guest account on this phone. */
 export async function continueAsGuest() {
   await bootstrapSession();
   useStore.getState().updateAccount({ signedInWith: 'guest' });

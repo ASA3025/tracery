@@ -1,7 +1,7 @@
 /**
- * Making stencils. Tries the backend (AI engine with its own server-side
- * fallback). If the backend can't be reached, traces on the phone so the
- * artist still gets a stencil. Which engine was used is never shown.
+ * Making stencils. Every stencil comes from the backend's AI engine. If the AI
+ * or the network fails, the artist is told plainly and nothing is charged.
+ * (The on-phone tracer is only used in offline demo builds.)
  */
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
@@ -90,9 +90,10 @@ export async function makeStencil(opts: MakeOptions): Promise<Stencil> {
     try {
       result = await withSession(() => api.createStencil(opts.photoUri, opts));
     } catch (e) {
-      // Auth/validation errors are real problems; anything else (offline, timeout, 5xx) falls back.
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500) throw e;
-      result = await traceOnPhone(opts, isSubscribed(state.account));
+      // Only AI stencils are shown. If the server can't be reached we say so instead of
+      // handing over a rough on-phone trace as if it were the real thing.
+      if (e instanceof ApiError) throw e;
+      throw new Error('We couldn’t reach Tracery. Check your connection and try again. Nothing was charged.');
     }
   }
   if (Object.keys(result.account).length) state.updateAccount(result.account);

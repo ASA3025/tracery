@@ -1,3 +1,6 @@
+import { randomBytes, randomInt, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+
 import { createRemoteJWKSet, jwtVerify, SignJWT } from 'jose';
 
 import { config } from './config.js';
@@ -37,3 +40,31 @@ export async function verifyGoogle(idToken: string): Promise<string> {
   if (!payload.sub) throw new Error('Google token has no subject');
   return payload.sub;
 }
+
+// ---------- email + password ----------
+
+const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
+
+export const normaliseEmail = (email: string) => email.trim().toLowerCase();
+export const validEmail = (email: string) => email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+export const PASSWORD_MIN = 8;
+
+/** scrypt with a random salt, stored as "scrypt$<salt b64>$<hash b64>". */
+export async function hashSecret(secret: string): Promise<string> {
+  const salt = randomBytes(16);
+  const hash = await scrypt(secret, salt, 32);
+  return `scrypt$${salt.toString('base64')}$${hash.toString('base64')}`;
+}
+
+export async function checkSecret(secret: string, stored: string | null): Promise<boolean> {
+  const [kind, salt, hash] = (stored ?? '').split('$');
+  if (kind !== 'scrypt' || !salt || !hash) {
+    await scrypt(secret, randomBytes(16), 32); // same timing whether or not the account exists
+    return false;
+  }
+  const want = Buffer.from(hash, 'base64');
+  const got = await scrypt(secret, Buffer.from(salt, 'base64'), want.length);
+  return timingSafeEqual(want, got);
+}
+
+export const newResetCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0');

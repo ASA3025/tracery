@@ -30,6 +30,14 @@ export const config = {
   },
   apple: { bundleId: env.APPLE_BUNDLE_ID ?? 'com.gettracery.app' },
   google: { clientIds: (env.GOOGLE_CLIENT_IDS ?? '').split(',').filter(Boolean) },
+  /** Outgoing mail for password-reset codes, e.g. Zoho: smtp.zoho.eu, 465, hello@gettracery.com + an app password. */
+  smtp: {
+    host: env.SMTP_HOST ?? '',
+    port: Number(env.SMTP_PORT ?? 465),
+    user: env.SMTP_USER ?? '',
+    pass: env.SMTP_PASS ?? '',
+    from: env.SMTP_FROM ?? 'Tracery <hello@gettracery.com>',
+  },
   freeAiStencils: Number(env.FREE_AI_STENCILS ?? 3),
   /** Lets the app simulate purchases before RevenueCat exists. Never enable in production. */
   devPurchases: bool(env.DEV_PURCHASES),
