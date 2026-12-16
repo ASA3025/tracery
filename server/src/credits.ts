@@ -37,6 +37,7 @@ export function endSubscription(u: User): User {
 export const publicAccount = (u: User) => ({
   userId: u.id,
   artistName: u.artist_name,
+  email: u.email ?? null,
   studio: u.studio,
   plan: u.plan,
   creditsLeft: u.credits_left,

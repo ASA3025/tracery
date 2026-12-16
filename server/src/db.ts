@@ -15,6 +15,10 @@ export type User = {
   install_id: string | null;
   apple_sub: string | null;
   google_sub: string | null;
+  email: string | null;
+  password_hash: string | null;
+  reset_code_hash: string | null;
+  reset_expires: string | null;
   artist_name: string | null;
   studio: string | null;
   plan: PlanId | null;
@@ -81,6 +85,12 @@ export function getDb(): DatabaseSync {
       received_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+  // Columns added after launch: add them to databases created before they existed.
+  const cols = new Set((db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map((c) => c.name));
+  for (const name of ['email', 'password_hash', 'reset_code_hash', 'reset_expires']) {
+    if (!cols.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} TEXT`);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email)');
   return db;
 }
 
@@ -98,6 +108,7 @@ export const users = {
   byInstall: (installId: string) => getDb().prepare('SELECT * FROM users WHERE install_id = ?').get(installId) as User | undefined,
   byApple: (sub: string) => getDb().prepare('SELECT * FROM users WHERE apple_sub = ?').get(sub) as User | undefined,
   byGoogle: (sub: string) => getDb().prepare('SELECT * FROM users WHERE google_sub = ?').get(sub) as User | undefined,
+  byEmail: (email: string) => getDb().prepare('SELECT * FROM users WHERE email = ?').get(email) as User | undefined,
   create(fields: Partial<User>): User {
     const id = newId('usr');
     getDb()

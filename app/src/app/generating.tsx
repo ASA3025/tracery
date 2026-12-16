@@ -5,6 +5,7 @@ import { Alert, Animated, Easing, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
 import { Button, Card, Screen, T, TopBar } from '@/components/ui';
+import { ApiError } from '@/lib/api';
 import { useDraft } from '@/lib/draft';
 import { makeStencil } from '@/lib/stencils';
 import { useStore } from '@/lib/store';
@@ -53,6 +54,13 @@ export default function Generating() {
       })
       .catch((e: Error) => {
         if (!alive || cancelled.current) return;
+        if (e instanceof ApiError && e.code === 'no_credits') {
+          Alert.alert('Out of AI stencils', e.message, [
+            { text: 'Not now', style: 'cancel', onPress: () => router.back() },
+            { text: 'See plans', onPress: () => router.replace('/paywall') },
+          ]);
+          return;
+        }
         Alert.alert('That one didn’t work', e.message, [{ text: 'OK', onPress: () => router.back() }]);
       });
     return () => {
@@ -69,7 +77,7 @@ export default function Generating() {
 
   return (
     <Screen
-      footer={<T.Small style={{ textAlign: 'center' }}>Every photo works, portraits too. We&apos;ll always get you a stencil.</T.Small>}
+      footer={<T.Small style={{ textAlign: 'center' }}>Every photo works, portraits too. If something goes wrong, you aren&apos;t charged.</T.Small>}
     >
       <TopBar
         left={<View />}
@@ -82,7 +90,7 @@ export default function Generating() {
       </View>
       <View style={{ gap: 4 }}>
         <T.Title accessibilityLiveRegion="polite">Tracing your stencil…</T.Title>
-        <T.Small>Usually about 8 seconds</T.Small>
+        <T.Small>Usually about 20 seconds</T.Small>
       </View>
       <Card style={{ gap: 12 }}>
         {STEPS.map((label, i) => (

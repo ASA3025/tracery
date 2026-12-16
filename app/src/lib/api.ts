@@ -41,6 +41,13 @@ export const api = {
     request<AuthResponse>('/v1/auth/apple', { method: 'POST', body: JSON.stringify({ identityToken, fullName, installId }) }),
   google: (idToken: string, installId: string) =>
     request<AuthResponse>('/v1/auth/google', { method: 'POST', body: JSON.stringify({ idToken, installId }) }),
+  emailSignUp: (email: string, password: string, name: string | null, installId: string) =>
+    request<AuthResponse>('/v1/auth/email/signup', { method: 'POST', body: JSON.stringify({ email, password, name, installId }) }),
+  emailSignIn: (email: string, password: string) =>
+    request<AuthResponse>('/v1/auth/email/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  emailForgot: (email: string) => request<{ ok: true }>('/v1/auth/email/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
+  emailReset: (email: string, code: string, password: string) =>
+    request<AuthResponse>('/v1/auth/email/reset', { method: 'POST', body: JSON.stringify({ email, code, password }) }),
   me: () => request<{ account: Partial<Account> }>('/v1/me'),
   updateProfile: (p: { artistName?: string; studio?: string }) =>
     request<{ account: Partial<Account> }>('/v1/me', { method: 'PATCH', body: JSON.stringify(p) }),

@@ -1,15 +1,16 @@
 import { Image } from 'expo-image';
 import { Redirect, router } from 'expo-router';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
 
-import { RoseArt } from '@/components/Art';
 import { Icon } from '@/components/Icon';
 import { Button, Card, Screen, Segmented, T, Toggle, TopBar } from '@/components/ui';
 import { portraitWeight, useDraft } from '@/lib/draft';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 import type { Detail, LineWeight, StencilStyle } from '@/lib/types';
+
+const roseOutline = require('../../assets/images/stencils/rose-outline.jpg');
+const roseShaded = require('../../assets/images/stencils/rose-shaded.jpg');
 
 const STYLES: { id: StencilStyle; name: string; desc: string }[] = [
   { id: 'outline', name: 'Outline', desc: 'Clean single lines' },
@@ -75,14 +76,7 @@ export default function ChooseStyle() {
               style={[styles.styleCard, { borderColor: on ? colors.accent : colors.border }]}
             >
               <View style={styles.styleArt}>
-                <View>
-                <RoseArt size={86} />
-                {st.id === 'shaded' ? (
-                  <Svg width={86} height={95} viewBox="0 0 200 220" style={StyleSheet.absoluteFill}>
-                    <Path d="M80 100 l 14 -14 M 84 106 l 20 -20 M 90 110 l 22 -22 M 98 112 l 18 -18 M 70 168 l 10 -10 M 76 170 l 12 -12 M 112 188 l 12 -10 M 120 190 l 12 -10" stroke={colors.line} strokeWidth={2} strokeLinecap="round" />
-                  </Svg>
-                ) : null}
-                </View>
+                <Image source={st.id === 'shaded' ? roseShaded : roseOutline} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top" accessible={false} />
               </View>
               <Text style={styles.styleName}>{st.name}</Text>
               <Text style={styles.styleDesc}>{st.desc}</Text>
@@ -114,7 +108,7 @@ const styles = StyleSheet.create({
   portrait: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   portraitIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.accentWash, alignItems: 'center', justifyContent: 'center' },
   styleCard: { flex: 1, borderRadius: 18, borderWidth: 2, backgroundColor: colors.surface, padding: 12, gap: 2 },
-  styleArt: { height: 110, borderRadius: 10, backgroundColor: colors.paper, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  styleArt: { height: 130, borderRadius: 10, backgroundColor: colors.paper, overflow: 'hidden', marginBottom: 8 },
   styleName: { fontFamily: fonts.semibold, fontSize: 16, color: colors.bone },
   styleDesc: { fontFamily: fonts.body, fontSize: 13, color: colors.subtle },
 });

@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 
-import { issueToken, verifyApple, verifyGoogle, verifyToken } from './auth.js';
+import { checkSecret, hashSecret, issueToken, newResetCode, normaliseEmail, PASSWORD_MIN, validEmail, verifyApple, verifyGoogle, verifyToken } from './auth.js';
 import { config } from './config.js';
 import { canUseAi, chargeAi, isSubscribed, publicAccount, startPeriod, addTopUp } from './credits.js';
 import { newId, stencils, users, type User } from './db.js';
@@ -11,18 +11,21 @@ import { makeStencilImage, normalisePhoto } from './engine/index.js';
 import type { Detail, LineWeight, StencilStyle } from './engine/types.js';
 import { watermark } from './engine/watermark.js';
 import { PLANS, TOP_UP, type PlanId } from './plans.js';
+import { mailConfigured, sendMail, type Mailer } from './mail.js';
 import { handleRevenueCatEvent, syncFromRevenueCat } from './revenuecat.js';
 import { storage } from './storage.js';
 
 type Env = { Variables: { user: User } };
 
-export type AppDeps = { draw?: typeof drawStencil; analyze?: typeof analyzePhoto };
+export type AppDeps = { draw?: typeof drawStencil; analyze?: typeof analyzePhoto; mail?: Mailer; mailReady?: () => boolean };
 
 const log = (msg: string, extra: Record<string, unknown> = {}) => console.log(JSON.stringify({ t: new Date().toISOString(), msg, ...extra }));
 
 export function createApp(deps: AppDeps = {}) {
   const draw = deps.draw ?? drawStencil;
   const analyze = deps.analyze ?? analyzePhoto;
+  const mail = deps.mail ?? sendMail;
+  const mailReady = deps.mailReady ?? mailConfigured;
   const app = new Hono<Env>();
   const recent = new Map<string, number[]>();
 
@@ -66,12 +69,92 @@ export function createApp(deps: AppDeps = {}) {
     return session(c, linkIdentity({ google_sub: sub }, installId, null));
   });
 
+  // ---------- email + password ----------
+  const failures = new Map<string, number[]>();
+  /** At most 10 wrong passwords or codes per email per 15 minutes. */
+  const tooManyTries = (email: string) => {
+    const now = Date.now();
+    const list = (failures.get(email) ?? []).filter((t) => now - t < 15 * 60_000);
+    failures.set(email, list);
+    return list.length >= 10;
+  };
+  const failed = (email: string) => failures.set(email, [...(failures.get(email) ?? []), Date.now()]);
+  const passwordProblem = (password: unknown) =>
+    typeof password !== 'string' || password.length < PASSWORD_MIN || password.length > 200
+      ? `Use a password of at least ${PASSWORD_MIN} characters`
+      : null;
+
+  app.post('/v1/auth/email/signup', async (c) => {
+    const body = await c.req.json<{ email?: string; password?: string; name?: string | null; installId?: string }>();
+    const email = normaliseEmail(body.email ?? '');
+    if (!validEmail(email)) return c.json({ error: 'Enter a valid email address' }, 400);
+    const problem = passwordProblem(body.password);
+    if (problem) return c.json({ error: problem }, 400);
+    if (users.byEmail(email)) return c.json({ error: 'There is already an account with that email. Sign in instead.', code: 'exists' }, 409);
+    const name = body.name?.trim().slice(0, 60) || null;
+    const fields = { email, password_hash: await hashSecret(body.password!) };
+    const guest = body.installId ? users.byInstall(body.installId) : undefined;
+    const user =
+      guest && !guest.apple_sub && !guest.google_sub && !guest.email
+        ? users.update(guest.id, { ...fields, artist_name: guest.artist_name ?? name })
+        : users.update(users.create({ artist_name: name }).id, fields);
+    return session(c, user);
+  });
+
+  app.post('/v1/auth/email/login', async (c) => {
+    const body = await c.req.json<{ email?: string; password?: string }>();
+    const email = normaliseEmail(body.email ?? '');
+    if (tooManyTries(email)) return c.json({ error: 'Too many tries. Wait 15 minutes, or reset your password.' }, 429);
+    const user = users.byEmail(email);
+    if (!user || !(await checkSecret(String(body.password ?? ''), user.password_hash))) {
+      failed(email);
+      return c.json({ error: 'Wrong email or password' }, 401);
+    }
+    return session(c, user);
+  });
+
+  app.post('/v1/auth/email/forgot', async (c) => {
+    const email = normaliseEmail((await c.req.json<{ email?: string }>()).email ?? '');
+    if (!validEmail(email)) return c.json({ error: 'Enter a valid email address' }, 400);
+    if (!mailReady()) return c.json({ error: 'Password reset by email is not switched on yet. Email hello@gettracery.com and we will sort it.' }, 503);
+    const user = users.byEmail(email);
+    // Same answer whether or not the account exists, so this can't be used to find out who has one.
+    if (user) {
+      const code = newResetCode();
+      users.update(user.id, { reset_code_hash: await hashSecret(code), reset_expires: new Date(Date.now() + 15 * 60_000).toISOString() });
+      try {
+        await mail(email, 'Your Tracery reset code', `Your code to reset your Tracery password is ${code}.\n\nIt works for 15 minutes. If you did not ask for this, ignore this email.`);
+      } catch (e) {
+        log('mail failed', { err: String(e) });
+        return c.json({ error: 'We could not send the email. Please try again in a minute.' }, 502);
+      }
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post('/v1/auth/email/reset', async (c) => {
+    const body = await c.req.json<{ email?: string; code?: string; password?: string }>();
+    const email = normaliseEmail(body.email ?? '');
+    if (tooManyTries(email)) return c.json({ error: 'Too many tries. Wait 15 minutes and ask for a new code.' }, 429);
+    const problem = passwordProblem(body.password);
+    if (problem) return c.json({ error: problem }, 400);
+    const user = users.byEmail(email);
+    const live = user?.reset_expires && new Date(user.reset_expires).getTime() > Date.now();
+    if (!user || !live || !(await checkSecret(String(body.code ?? '').trim(), user.reset_code_hash))) {
+      failed(email);
+      return c.json({ error: 'That code is wrong or has expired' }, 401);
+    }
+    const updated = users.update(user.id, { password_hash: await hashSecret(body.password!), reset_code_hash: null, reset_expires: null });
+    failures.delete(email);
+    return session(c, updated);
+  });
+
   /** Existing account for this identity wins; otherwise the guest account on this phone is upgraded. */
   function linkIdentity(identity: { apple_sub?: string; google_sub?: string }, installId: string | undefined, name: string | null): User {
     const existing = identity.apple_sub ? users.byApple(identity.apple_sub) : users.byGoogle(identity.google_sub!);
     if (existing) return existing;
     const guest = installId ? users.byInstall(installId) : undefined;
-    if (guest && !guest.apple_sub && !guest.google_sub) return users.update(guest.id, { ...identity, artist_name: guest.artist_name ?? name });
+    if (guest && !guest.apple_sub && !guest.google_sub && !guest.email) return users.update(guest.id, { ...identity, artist_name: guest.artist_name ?? name });
     return users.create({ ...identity, artist_name: name });
   }
 
@@ -143,9 +226,33 @@ export function createApp(deps: AppDeps = {}) {
     const portrait = read.form.portrait === 'true';
     const detail: Detail = read.form.detail === 'simple' ? 'simple' : 'detailed';
 
-    const result = await makeStencilImage(read.photo, { style, weight, portrait, detail }, canUseAi(user), draw);
-    if (result.engine === 'ai') user = chargeAi(user);
-    if (result.fallbackReason) log('tracer fallback', { user: user.id, reason: result.fallbackReason });
+    // Only AI drawings are shown to artists. The old tracer fallback looked bad on busy photos,
+    // so when the AI can't be used we say so plainly instead of selling a worse stencil.
+    if (!canUseAi(user)) {
+      return c.json(
+        {
+          error: isSubscribed(user)
+            ? 'You have used this month’s AI stencils. Top up to keep going.'
+            : 'You have used your free AI stencils. Pick a plan to keep going.',
+          code: 'no_credits',
+        },
+        402,
+      );
+    }
+    const opts = { style, weight, portrait, detail };
+    let result = await makeStencilImage(read.photo, opts, true, draw);
+    if (result.engine !== 'ai') {
+      log('ai failed, retrying', { user: user.id, reason: result.fallbackReason });
+      result = await makeStencilImage(read.photo, opts, true, draw);
+    }
+    if (result.engine !== 'ai') {
+      log('ai failed twice', { user: user.id, reason: result.fallbackReason });
+      return c.json(
+        { error: 'Our AI couldn’t draw this photo just now. Nothing was charged. Try again, or use a photo with a plainer background.', code: 'ai_failed' },
+        503,
+      );
+    }
+    user = chargeAi(user);
     if (result.drawings) log('ai stencil', { user: user.id, drawings: result.drawings });
 
     const id = newId('stn');
