@@ -3,21 +3,23 @@
  * (see app/.env.example) so no secret ever ships in the app bundle.
  * The Gemini key lives only on the backend.
  */
-const env = process.env;
+// Each EXPO_PUBLIC_* must be read as `process.env.EXPO_PUBLIC_NAME` in full: Expo only inlines
+// that exact form into the app bundle. Reading through an alias (const env = process.env) gives
+// undefined in release builds, which silently put every build into demo mode.
 
 export const config = {
   /** Tracery backend. Empty = offline demo mode (on-device mock engine). */
-  apiUrl: (env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, ''),
+  apiUrl: (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, ''),
   revenueCat: {
-    iosKey: env.EXPO_PUBLIC_REVENUECAT_IOS_KEY ?? '',
-    androidKey: env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY ?? '',
+    iosKey: process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY ?? '',
+    androidKey: process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY ?? '',
     entitlement: 'pro',
   },
   freeAiStencils: 3,
   legal: {
-    terms: env.EXPO_PUBLIC_TERMS_URL ?? 'https://gettracery.com/terms',
-    privacy: env.EXPO_PUBLIC_PRIVACY_URL ?? 'https://gettracery.com/privacy',
-    support: env.EXPO_PUBLIC_SUPPORT_EMAIL ?? 'hello@gettracery.com',
+    terms: process.env.EXPO_PUBLIC_TERMS_URL ?? 'https://gettracery.com/terms',
+    privacy: process.env.EXPO_PUBLIC_PRIVACY_URL ?? 'https://gettracery.com/privacy',
+    support: process.env.EXPO_PUBLIC_SUPPORT_EMAIL ?? 'hello@gettracery.com',
   },
 } as const;
 
