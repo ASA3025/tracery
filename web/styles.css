@@ -28,6 +28,11 @@ h1, h2, h3, .wordmark {
 }
 .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
 
+/* Offer bar */
+.offer-bar { display: block; text-align: center; background: var(--accent); color: var(--ink); text-decoration: none; font-size: 15px; padding: 9px 16px; line-height: 1.35; }
+.offer-bar span { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.offer-bar:hover span { text-decoration-thickness: 2px; }
+
 /* Nav */
 .nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 22px; padding-bottom: 22px; }
 .wordmark { font-size: 26px; font-weight: 700; color: var(--bone); text-decoration: none; display: inline-flex; align-items: center; gap: 10px; }
@@ -43,9 +48,9 @@ h1, h2, h3, .wordmark {
 .btn.ghost { background: transparent; color: var(--bone); border: 1px solid var(--line); }
 
 /* Hero */
-.hero { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; padding-top: 56px; padding-bottom: 96px; }
+.hero { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; padding-top: 28px; padding-bottom: 96px; }
 .eyebrow { display: inline-block; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin-bottom: 18px; font-weight: 600; }
-.hero h1 { font-size: clamp(44px, 6.4vw, 80px); font-weight: 800; }
+.hero h1 { font-size: clamp(44px, 5.6vw, 68px); font-weight: 800; }
 .hero h1 em { font-style: normal; color: var(--accent); }
 .lede { color: var(--muted); font-size: 19px; max-width: 34em; margin: 22px 0 30px; }
 .hero-cta { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
@@ -110,6 +115,16 @@ section { padding: 88px 0; border-top: 1px solid var(--line); }
 .pricing-line strong { font-family: "Bricolage Grotesque", sans-serif; font-size: 30px; }
 .pricing-line span { color: var(--muted); }
 
+/* Hero sign-up */
+.join { background: var(--ink-2); border: 1px solid var(--accent); border-radius: var(--radius); padding: 22px 22px 8px; max-width: 30em; scroll-margin-top: 16px; box-shadow: 0 0 0 6px rgba(165,148,255,.08); }
+.join h2 { font-size: 26px; font-weight: 700; }
+.join > p { color: var(--muted); font-size: 15px; margin: 6px 0 4px; }
+.join iframe { width: 100%; border: 0; min-height: 150px; display: block; }
+.join .fine { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+.claim-card { display: grid; gap: 10px; justify-items: start; background: var(--ink-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 28px; }
+.claim-card strong { font-family: "Bricolage Grotesque", sans-serif; font-size: 34px; line-height: 1.05; }
+.claim-card span { color: var(--muted); margin-bottom: 8px; }
+
 /* Waitlist */
 .waitlist { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: start; }
 .perks { list-style: none; padding: 0; margin: 26px 0 0; display: grid; gap: 14px; }
@@ -160,5 +175,9 @@ footer { border-top: 1px solid var(--line); padding: 36px 0 48px; color: var(--m
   .card.stencil { transform: translateY(20px) rotate(1.5deg); }
   .arrow { width: 44px; height: 44px; font-size: 19px; box-shadow: 0 0 0 6px var(--ink); }
   .step, .feature, .pricing-line { padding: 22px; }
-  .form-card { padding: 16px 14px 4px; }
+  .join { padding: 18px 16px 6px; }
+  .join h2 { font-size: 23px; }
+  .lede { margin: 16px 0 22px; }
+  .hero h1 { font-size: 40px; }
+  .offer-bar { font-size: 14px; }
 }

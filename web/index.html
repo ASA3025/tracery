@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <a class="offer-bar" href="#join"><strong>Free:</strong> 10 stencils for everyone on the waitlist. <span>Claim yours &rarr;</span></a>
   <header class="wrap nav">
     <a class="wordmark" href="/">
       <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M18 20h28M32 20v26M24 46c4 3 12 3 16 0" fill="none" stroke="#A594FF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -25,7 +26,7 @@
     </a>
     <div class="hero-cta">
       <a class="btn ghost small" href="#how">How it works</a>
-      <a class="btn small" href="#waitlist">Join the waitlist</a>
+      <a class="btn small" href="#join">Get 10 free stencils</a>
     </div>
   </header>
 
@@ -34,11 +35,14 @@
       <div>
         <span class="eyebrow">Tattoo stencils, made easy</span>
         <h1>Any photo to a <em>print-ready</em> stencil.</h1>
-        <p class="lede">Snap or upload a photo and Tracery turns it into clean linework in seconds. Print it at true size and it's ready for transfer. Roses, lettering, pets, portraits: every photo works.</p>
-        <div class="hero-cta">
-          <a class="btn" href="#waitlist">Get early access</a>
+        <p class="lede">Snap a photo, get clean linework in seconds, print it at true size. Every photo works.</p>
+        <div class="join" id="join">
+          <h2>Get 10 free stencils at launch</h2>
+          <p>Join the waitlist with your email. Early access on iPhone and Android.</p>
+          <iframe id="tally" data-tally-src="https://tally.so/embed/LDdo8l?alignLeft=1&hideTitle=1&transparentBackground=1&dynamicHeight=1" title="Join the Tracery waitlist" height="170"></iframe>
+          <noscript><p class="form-fallback">Join here: <a href="https://tally.so/r/LDdo8l">tally.so/r/LDdo8l</a></p></noscript>
+          <p class="fine">No spam. One email when it's ready.</p>
         </div>
-        <p class="note">Coming to iPhone and Android. Waitlist members get in first, with 10 free AI stencils.</p>
       </div>
 
       <figure class="demo-wrap">
@@ -108,13 +112,14 @@
           </div>
           <ul class="perks">
             <li>Early access before the public launch</li>
-            <li>10 free AI stencils when you're in</li>
+            <li>10 free stencils when you're in</li>
             <li>A say in what we build next</li>
           </ul>
         </div>
-        <div class="form-card">
-          <iframe id="tally" data-tally-src="https://tally.so/embed/LDdo8l?alignLeft=1&hideTitle=1&transparentBackground=1&dynamicHeight=1" loading="lazy" title="Join the Tracery waitlist"></iframe>
-          <noscript><p class="form-fallback">Join here: <a href="https://tally.so/r/LDdo8l">tally.so/r/LDdo8l</a></p></noscript>
+        <div class="claim-card">
+          <strong>10 free stencils</strong>
+          <span>Just your email. Takes five seconds.</span>
+          <a class="btn" href="#join">Claim my free stencils</a>
         </div>
       </div>
     </section>
@@ -186,5 +191,7 @@
       }
     })();
   </script>
+  <!-- GoatCounter: cookie-free visit counter (page views + referrers). Dashboard: https://gettracery.goatcounter.com -->
+  <script data-goatcounter="https://gettracery.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 </body>
 </html>
