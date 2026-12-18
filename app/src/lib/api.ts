@@ -1,4 +1,6 @@
 /** Thin client for the Tracery backend (see /server). */
+import { File } from 'expo-file-system';
+
 import { config } from './config';
 import type { Account, LineWeight, PhotoAnalysis, StencilResult, StencilStyle, Detail } from './types';
 
@@ -29,9 +31,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 }
 
+/**
+ * A photo as a multipart file. Expo's built-in fetch (SDK 52+) can't send React Native's
+ * `{ uri }` file parts and fails before the request leaves the phone, so we also give it
+ * `bytes()`, which it reads. `uri` stays for React Native's own fetch.
+ */
 const photoPart = (uri: string) =>
-  // React Native's FormData accepts { uri, name, type } for files.
-  ({ uri, name: 'photo.jpg', type: 'image/jpeg' }) as unknown as Blob;
+  ({
+    uri,
+    name: 'photo.jpg',
+    type: 'image/jpeg',
+    bytes: async () => new Uint8Array(await new File(uri).arrayBuffer()),
+  }) as unknown as Blob;
 
 type AuthResponse = { token: string; account: Partial<Account> };
 
