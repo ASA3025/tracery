@@ -1,10 +1,10 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 
-import { checkSecret, hashSecret, issueToken, newResetCode, normaliseEmail, PASSWORD_MIN, validEmail, verifyApple, verifyGoogle, verifyToken } from './auth.js';
+import { checkSecret, hashSecret, issueToken, newResetCode, normaliseEmail, PASSWORD_MIN, validEmail, verifyApple, verifyGoogle, verifyToken, type VerifiedIdentity } from './auth.js';
 import { config } from './config.js';
 import { canUseAi, chargeAi, isSubscribed, publicAccount, startPeriod, addTopUp } from './credits.js';
-import { newId, stencils, users, type User } from './db.js';
+import { claimWaitlist, newId, stencils, users, type User } from './db.js';
 import { drawStencil } from './engine/gemini.js';
 import { analyzePhoto, aiConfigured } from './engine/gemini.js';
 import { makeStencilImage, normalisePhoto } from './engine/index.js';
@@ -49,24 +49,24 @@ export function createApp(deps: AppDeps = {}) {
 
   app.post('/v1/auth/apple', async (c) => {
     const { identityToken, fullName, installId } = await c.req.json<{ identityToken: string; fullName?: string | null; installId?: string }>();
-    let sub: string;
+    let id: VerifiedIdentity;
     try {
-      sub = await verifyApple(identityToken);
+      id = await verifyApple(identityToken);
     } catch {
       return c.json({ error: 'Apple sign-in could not be verified' }, 401);
     }
-    return session(c, linkIdentity({ apple_sub: sub }, installId, fullName ?? null));
+    return session(c, claimWaitlist(linkIdentity({ apple_sub: id.sub }, installId, fullName ?? null), id.email));
   });
 
   app.post('/v1/auth/google', async (c) => {
     const { idToken, installId } = await c.req.json<{ idToken: string; installId?: string }>();
-    let sub: string;
+    let id: VerifiedIdentity;
     try {
-      sub = await verifyGoogle(idToken);
+      id = await verifyGoogle(idToken);
     } catch (e) {
       return c.json({ error: (e as Error).message }, 401);
     }
-    return session(c, linkIdentity({ google_sub: sub }, installId, null));
+    return session(c, claimWaitlist(linkIdentity({ google_sub: id.sub }, installId, null), id.email));
   });
 
   // ---------- email + password ----------
@@ -98,7 +98,7 @@ export function createApp(deps: AppDeps = {}) {
       guest && !guest.apple_sub && !guest.google_sub && !guest.email
         ? users.update(guest.id, { ...fields, artist_name: guest.artist_name ?? name })
         : users.update(users.create({ artist_name: name }).id, fields);
-    return session(c, user);
+    return session(c, claimWaitlist(user, email));
   });
 
   app.post('/v1/auth/email/login', async (c) => {

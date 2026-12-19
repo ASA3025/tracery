@@ -77,9 +77,9 @@ export default function Paywall() {
         <>
           <Button title={`Start ${chosen.name} · ${price(chosen.productId, chosen.price)}/mo`} loading={busy === 'buy'} onPress={buy} />
           <View style={styles.links}>
-            <Text style={styles.link}>Cancel anytime</Text>
             <Text style={styles.link} onPress={busy ? undefined : doRestore} accessibilityRole="button">{busy === 'restore' ? 'Restoring…' : 'Restore purchase'}</Text>
             <Text style={styles.link} onPress={() => Linking.openURL(config.legal.terms)} accessibilityRole="link">Terms</Text>
+            <Text style={styles.link} onPress={() => Linking.openURL(config.legal.privacy)} accessibilityRole="link">Privacy</Text>
           </View>
         </>
       }
@@ -125,6 +125,10 @@ export default function Paywall() {
       </View>
       <T.Small style={{ textAlign: 'center' }}>
         Run out before the month ends? Top up {TOP_UP.stencils} AI stencils for {price(TOP_UP.productId, TOP_UP.price)}.
+      </T.Small>
+      <T.Small style={{ textAlign: 'center', color: colors.subtle }}>
+        Monthly subscription. Payment is charged to your Apple ID when you confirm. It renews automatically each month at the same price unless
+        auto-renew is turned off at least 24 hours before the period ends. Manage or cancel any time in your App Store account settings.
       </T.Small>
     </Screen>
   );

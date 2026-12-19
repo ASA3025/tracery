@@ -23,22 +23,28 @@ export async function verifyToken(token: string): Promise<string | null> {
 const appleKeys = createRemoteJWKSet(new URL('https://appleid.apple.com/auth/keys'));
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 
-/** Verifies a Sign in with Apple identity token and returns Apple's stable user id. */
-export async function verifyApple(identityToken: string): Promise<string> {
+export type VerifiedIdentity = { sub: string; email: string | null };
+
+/** The email in a provider token, only when the provider says it is verified. */
+const verifiedEmail = (payload: Record<string, unknown>) =>
+  typeof payload.email === 'string' && (payload.email_verified === true || payload.email_verified === 'true') ? normaliseEmail(payload.email) : null;
+
+/** Verifies a Sign in with Apple identity token and returns Apple's stable user id (and verified email, if shared). */
+export async function verifyApple(identityToken: string): Promise<VerifiedIdentity> {
   const { payload } = await jwtVerify(identityToken, appleKeys, { issuer: 'https://appleid.apple.com', audience: config.apple.bundleId });
   if (!payload.sub) throw new Error('Apple token has no subject');
-  return payload.sub;
+  return { sub: payload.sub, email: verifiedEmail(payload) };
 }
 
 /** Verifies a Google ID token (from Google Sign-In on iOS/Android). */
-export async function verifyGoogle(idToken: string): Promise<string> {
+export async function verifyGoogle(idToken: string): Promise<VerifiedIdentity> {
   if (!config.google.clientIds.length) throw new Error('Google sign-in is not configured');
   const { payload } = await jwtVerify(idToken, googleKeys, {
     issuer: ['https://accounts.google.com', 'accounts.google.com'],
     audience: config.google.clientIds,
   });
   if (!payload.sub) throw new Error('Google token has no subject');
-  return payload.sub;
+  return { sub: payload.sub, email: verifiedEmail(payload) };
 }
 
 // ---------- email + password ----------

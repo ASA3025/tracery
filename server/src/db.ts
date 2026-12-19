@@ -80,6 +80,11 @@ export function getDb(): DatabaseSync {
       user_id TEXT NOT NULL,
       received_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS waitlist_claims (
+      email TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      claimed_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
     CREATE TABLE IF NOT EXISTS webhook_events (
       id TEXT PRIMARY KEY,
       received_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -126,6 +131,17 @@ export const users = {
   },
   delete: (id: string) => getDb().prepare('DELETE FROM users WHERE id = ?').run(id),
 };
+
+/**
+ * Gives a waitlist email its one-off bonus of free AI stencils. Each email is claimed once, ever:
+ * the claim outlives the account, so deleting and re-creating an account doesn't refill it.
+ */
+export function claimWaitlist(user: User, email: string | null | undefined): User {
+  if (!email || !config.waitlistEmails.has(email) || config.waitlistBonus <= 0) return user;
+  const done = getDb().prepare('INSERT OR IGNORE INTO waitlist_claims (email, user_id) VALUES (?, ?)').run(email, user.id);
+  if (!done.changes) return user;
+  return users.update(user.id, { free_left: user.free_left + config.waitlistBonus });
+}
 
 export const stencils = {
   get: (id: string) => getDb().prepare('SELECT * FROM stencils WHERE id = ?').get(id) as StencilRow | undefined,

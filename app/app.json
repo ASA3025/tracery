@@ -10,7 +10,7 @@
     "userInterfaceStyle": "dark",
     "ios": {
       "bundleIdentifier": "com.gettracery.app",
-      "supportsTablet": true,
+      "supportsTablet": false,
       "usesAppleSignIn": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Tracery uses the camera to photograph designs and references for stencils.",
