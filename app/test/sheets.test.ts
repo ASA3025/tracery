@@ -66,3 +66,12 @@ test('wrap keeps edges and compresses towards them', () => {
   assert.equal(m.pos.length, 81);
   assert.equal(m.indices.length, 8 * 8 * 6);
 });
+
+test('join guides: cut line on one side of each seam, ticks on the other', () => {
+  const html = sheetsHtml({ src: () => 'data:,', artW: 40, artH: 50, paper: A4, title: 'zeus' });
+  const l = layoutSheets(40, 50, A4);
+  const seams = (l.cols - 1) * l.rows + (l.rows - 1) * l.cols;
+  assert.equal(html.split('class="cutl ').length - 1, seams, 'one cut line per seam');
+  assert.equal(html.split('class="tick ').length - 1, seams * 2, 'two ticks per seam');
+  assert.ok(!sheetsHtml({ src: () => 'data:,', artW: 10, artH: 10, paper: A4, title: 'x' }).includes('class="cutl'));
+});

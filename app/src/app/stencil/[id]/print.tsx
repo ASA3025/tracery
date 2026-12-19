@@ -172,6 +172,11 @@ export default function PrintScreen() {
           <Toggle label="4K image" value={fourK} onChange={setFourK} />
         </View>
       </Card>
+      {sheets > 1 ? (
+        <T.Small style={{ textAlign: 'center' }}>
+          To join: cut each sheet on its dashed line, lay the cut edge on the ticks of the next sheet so the ⊕ marks match, then tape. Start from A1.
+        </T.Small>
+      ) : null}
       <T.Small style={{ textAlign: 'center' }}>Print with scaling off (100% / Actual size), then check the 5 cm line with a ruler.</T.Small>
     </Screen>
   );

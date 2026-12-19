@@ -53,9 +53,11 @@ export function layoutSheets(artW: number, artH: number, paper: SheetPaper): Lay
   return { cols, rows, tiles, printW, printH };
 }
 
-/** Where alignment crosses go, in artwork cm: along every seam, inside the shared strip. */
-export function alignmentMarks(layout: Layout, artW: number, artH: number): { x: number; y: number }[] {
-  const marks: { x: number; y: number }[] = [];
+/**
+ * Where neighbouring sheets meet, in artwork cm: the middle of each shared strip.
+ * seamsX[i] sits between column i and i + 1, seamsY[i] between row i and i + 1.
+ */
+export function seamLines(layout: Layout, artW: number, artH: number) {
   const seamsX: number[] = [];
   const seamsY: number[] = [];
   for (let c = 1; c < layout.cols; c++) {
@@ -68,6 +70,13 @@ export function alignmentMarks(layout: Layout, artW: number, artH: number): { x:
     const prevEnd = layout.tiles[(r - 1) * layout.cols].y + layout.printH;
     seamsY.push((t.y + Math.min(prevEnd, artH)) / 2);
   }
+  return { seamsX, seamsY };
+}
+
+/** Where alignment crosses go, in artwork cm: along every seam, inside the shared strip. */
+export function alignmentMarks(layout: Layout, artW: number, artH: number): { x: number; y: number }[] {
+  const marks: { x: number; y: number }[] = [];
+  const { seamsX, seamsY } = seamLines(layout, artW, artH);
   const along = (len: number) => {
     const n = Math.max(2, Math.round(len / 6) + 1);
     return Array.from({ length: n }, (_, i) => 1 + ((len - 2) * i) / (n - 1));
@@ -96,6 +105,7 @@ export function sheetsHtml(o: PageOptions): string {
   const layout = layoutSheets(artW, artH, paper);
   const multi = layout.tiles.length > 1;
   const marks = multi ? alignmentMarks(layout, artW, artH) : [];
+  const { seamsX, seamsY } = seamLines(layout, artW, artH);
   // Every element stays inside its sheet: some print engines shrink the whole page if anything overflows.
   const inside = (m: { x: number; y: number }, t: Tile) => m.x >= t.x + 0.45 && m.x <= t.x + t.w - 0.45 && m.y >= t.y + 0.45 && m.y <= t.y + t.h - 0.45;
   const cross = (m: { x: number; y: number }) =>
@@ -108,18 +118,26 @@ export function sheetsHtml(o: PageOptions): string {
           `<div>${Array.from({ length: layout.cols }, (_, c) => `<b class="${r === t.row && c === t.col ? 'on' : ''}"></b>`).join('')}</div>`,
         ).join('')}</div>`
       : '';
+    // Join guides. The sheet on the left (or above) gets a dashed cut line through the middle of the
+    // shared strip; the sheet on the right (or below) gets ticks in its margin at the same place.
+    // Cut on the line, lay the cut edge on the ticks, the ⊕ marks match up, tape.
+    const top = MARGIN_CM;
+    const cutX = t.col < layout.cols - 1 ? seamsX[t.col] - t.x : null;
+    const tickX = t.col > 0 ? seamsX[t.col - 1] - t.x : null;
+    const cutY = t.row < layout.rows - 1 ? seamsY[t.row] - t.y : null;
+    const tickY = t.row > 0 ? seamsY[t.row - 1] - t.y : null;
     const seams = [
-      t.col > 0 ? `<div class="seam v" style="left:${left}cm;top:${MARGIN_CM}cm;height:${t.h}cm"></div>` : '',
-      t.col < layout.cols - 1 ? `<div class="seam v" style="left:${left + t.w}cm;top:${MARGIN_CM}cm;height:${t.h}cm"></div>` : '',
-      t.row > 0 ? `<div class="seam h" style="left:${left}cm;top:${MARGIN_CM}cm;width:${t.w}cm"></div>` : '',
-      t.row < layout.rows - 1 ? `<div class="seam h" style="left:${left}cm;top:${MARGIN_CM + t.h}cm;width:${t.w}cm"></div>` : '',
+      cutX !== null ? `<div class="cutl v" style="left:${left + cutX}cm;top:${top - 0.6}cm;height:${t.h + 1.2}cm"></div><div class="tag" style="left:${left + cutX + 0.1}cm;top:${top - 0.75}cm">✂ cut</div>` : '',
+      cutY !== null ? `<div class="cutl h" style="left:${left - 0.6}cm;top:${top + cutY}cm;width:${t.w + 1.2}cm"></div><div class="tag" style="left:${left - 0.95}cm;top:${top + cutY - 0.55}cm">✂</div>` : '',
+      tickX !== null ? `<div class="tick v" style="left:${left + tickX}cm;top:${top - 0.7}cm"></div><div class="tick v" style="left:${left + tickX}cm;top:${top + t.h + 0.1}cm"></div>` : '',
+      tickY !== null ? `<div class="tick h" style="left:${left - 0.7}cm;top:${top + tickY}cm"></div><div class="tick h" style="left:${left + t.w + 0.1}cm;top:${top + tickY}cm"></div>` : '',
     ].join('');
     return `<section class="sheet">
 <div class="win" style="left:${left}cm;top:${MARGIN_CM}cm;width:${t.w}cm;height:${t.h}cm">
 <img src="${o.src(t)}" />${marks.filter((m) => inside(m, t)).map((m) => cross({ x: m.x - t.x, y: m.y - t.y })).join('')}
 </div>${o.cutLine && !multi ? `<div class="cut" style="left:${left - 0.3}cm;top:${MARGIN_CM - 0.3}cm;width:${t.w + 0.6}cm;height:${t.h + 0.6}cm"></div>` : ''}${seams}
 <footer><div class="check"><div class="bar"></div>5 cm check: measure this line. Print at 100%, no scaling.</div>
-<div class="label">${multi ? `${map}<span>Sheet <strong>${t.label}</strong> of ${layout.tiles.length} · line up the ⊕ marks</span>` : ''}<span class="name">${esc(o.title)} · ${artW.toFixed(1)} × ${artH.toFixed(1)} cm</span></div></footer>
+<div class="label">${multi ? `${map}<span>Sheet <strong>${t.label}</strong> of ${layout.tiles.length} · cut on the dashed line, lay the edge on the next sheet's ticks, match the ⊕ marks, tape</span>` : ''}<span class="name">${esc(o.title)} · ${artW.toFixed(1)} × ${artH.toFixed(1)} cm</span></div></footer>
 </section>`;
   });
   return `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -136,9 +154,13 @@ html, body { margin: 0; padding: 0; background: #fff; }
 .mark .h { left: -4mm; top: -0.15mm; width: 8mm; height: 0.3mm; background: #000; }
 .mark .v { left: -0.15mm; top: -4mm; width: 0.3mm; height: 8mm; background: #000; }
 .mark .o { left: -2mm; top: -2mm; width: 4mm; height: 4mm; border: 0.3mm solid #000; border-radius: 50%; }
-.seam { position: absolute; }
-.seam.v { width: 0; border-left: 0.2mm dashed #888; }
-.seam.h { height: 0; border-top: 0.2mm dashed #888; }
+.cutl { position: absolute; }
+.cutl.v { width: 0; margin-left: -0.15mm; border-left: 0.3mm dashed #000; }
+.cutl.h { height: 0; margin-top: -0.15mm; border-top: 0.3mm dashed #000; }
+.tag { position: absolute; font: 6pt Helvetica, Arial, sans-serif; color: #000; white-space: nowrap; }
+.tick { position: absolute; background: #000; }
+.tick.v { width: 0.4mm; height: 6mm; margin-left: -0.2mm; }
+.tick.h { width: 6mm; height: 0.4mm; margin-top: -0.2mm; }
 footer { position: absolute; left: ${MARGIN_CM}cm; right: ${MARGIN_CM}cm; bottom: ${MARGIN_CM}cm; height: ${FOOTER_CM - 0.4}cm; display: flex; justify-content: space-between; align-items: flex-end; font: 7.5pt Helvetica, Arial, sans-serif; color: #000; }
 .bar { width: 5cm; height: 0; border-top: 0.5mm solid #000; margin-bottom: 1mm; }
 .label { display: flex; flex-direction: column; align-items: flex-end; gap: 1mm; text-align: right; }
