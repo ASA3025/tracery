@@ -75,3 +75,42 @@ test('join guides: cut line on one side of each seam, ticks on the other', () =>
   assert.equal(html.split('class="tick ').length - 1, seams * 2, 'two ticks per seam');
   assert.ok(!sheetsHtml({ src: () => 'data:,', artW: 10, artH: 10, paper: A4, title: 'x' }).includes('class="cutl'));
 });
+
+import { alphaBounds, glyphBounds, letteringLines, placeLine } from '../src/lib/lettering.ts';
+
+test('lettering: straight line is centred and evenly spaced', () => {
+  const p = placeLine([10, 20, 10], 5, 0);
+  assert.deepEqual(p.map((g) => g.x), [-25, -10, 15]);
+  assert.ok(p.every((g) => g.y === 0 && g.rot === 0));
+});
+
+test('lettering: arch up curves the ends down and tilts them outward; dip mirrors it', () => {
+  const up = placeLine([10, 10, 10, 10, 10], 0, 90);
+  const down = placeLine([10, 10, 10, 10, 10], 0, -90);
+  assert.ok(up[0].y > up[2].y + 1 && up[4].y > up[2].y + 1, 'ends lower than middle');
+  assert.ok(up[0].rot < 0 && up[4].rot > 0);
+  for (let i = 0; i < 5; i++) {
+    assert.ok(Math.abs(up[i].y + down[i].y) < 1e-9 && Math.abs(up[i].rot + down[i].rot) < 1e-9);
+    assert.ok(Math.abs(up[i].x - down[i].x) < 1e-9);
+  }
+  // symmetric about the middle
+  assert.ok(Math.abs(up[0].rot + up[4].rot) < 1e-9);
+  // total turn matches the arch: first to last glyph centre spans 4/5 of 90°
+  assert.ok(Math.abs(up[4].rot - up[0].rot - (Math.PI / 2) * 0.8) < 1e-9);
+});
+
+test('lettering: bounds cover glyphs, lines and empty text', () => {
+  const p = placeLine([10, 10], 0, 0);
+  const b = glyphBounds(p, [10, 10], 8, 2, 1)!;
+  assert.deepEqual(b, { x: -11, y: -9, width: 22, height: 12 });
+  assert.equal(glyphBounds([], [], 8, 2, 1), null);
+  assert.deepEqual(letteringLines(' Mum \n\n 1962 \na\nb\nc'), ['Mum', '1962', 'a', 'b']);
+});
+
+test('lettering: alpha crop finds the inked pixels', () => {
+  const w = 5, h = 4, px = new Uint8Array(w * h * 4);
+  px[(1 * w + 2) * 4 + 3] = 255;
+  px[(2 * w + 3) * 4 + 3] = 255;
+  assert.deepEqual(alphaBounds(px, w, h), { x: 2, y: 1, width: 2, height: 2 });
+  assert.equal(alphaBounds(new Uint8Array(16), 2, 2), null);
+});
