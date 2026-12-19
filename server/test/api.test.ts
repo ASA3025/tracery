@@ -205,3 +205,23 @@ test('too many wrong passwords are slowed down', async () => {
   for (let i = 0; i < 10; i++) await postJson('/v1/auth/email/login', { email: 'l@example.com', password: 'wrong-password' });
   assert.equal((await postJson('/v1/auth/email/login', { email: 'l@example.com', password: 'right-password' })).status, 429);
 });
+
+test('waitlist emails get their bonus free stencils once, even after deleting the account', async () => {
+  const { config } = await import('../src/config.js');
+  config.waitlistEmails.add('fan@example.com');
+  try {
+    const first = await postJson('/v1/auth/email/signup', { email: 'Fan@Example.com', password: 'hunter2hunter2', installId: 'install-wait-1' });
+    const a = (await first.json()) as { token: string; account: Record<string, any> };
+    assert.equal(a.account.freeLeft, config.freeAiStencils + config.waitlistBonus);
+
+    const del = await app.request('/v1/me', { method: 'DELETE', headers: { Authorization: `Bearer ${a.token}` } });
+    assert.equal(del.status, 200);
+    const again = (await (await postJson('/v1/auth/email/signup', { email: 'fan@example.com', password: 'hunter2hunter2' })).json()) as { account: Record<string, any> };
+    assert.equal(again.account.freeLeft, config.freeAiStencils);
+
+    const other = (await (await postJson('/v1/auth/email/signup', { email: 'nobody@example.com', password: 'hunter2hunter2' })).json()) as { account: Record<string, any> };
+    assert.equal(other.account.freeLeft, config.freeAiStencils);
+  } finally {
+    config.waitlistEmails.delete('fan@example.com');
+  }
+});
