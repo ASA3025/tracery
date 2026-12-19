@@ -31,7 +31,7 @@ export default function Settings() {
   };
 
   const deleteAccount = () =>
-    Alert.alert('Delete your account?', 'This deletes your stencils and account. Active store subscriptions must be cancelled in the App Store or Google Play.', [
+    Alert.alert('Delete your account?', `This deletes your stencils and account. Cancel any active subscription in your ${Platform.OS === 'ios' ? 'App Store' : 'Google Play'} settings too.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
