@@ -14,6 +14,8 @@ import { isSubscribed, useStore } from './store';
 import type { Category, LineWeight, PhotoAnalysis, Stencil, StencilResult, StencilStyle, Detail } from './types';
 
 import { newId } from './id';
+import type { LetteringSpec } from './lettering';
+import { renderLetteringPng } from './letteringDraw';
 
 export { newId };
 
@@ -131,6 +133,12 @@ export async function unlockStencil(id: string): Promise<boolean> {
   if (!s || s.unlocked) return true;
   if (!isSubscribed(account)) return false;
   let png: string;
+  if (s.lettering) {
+    // Lettering is drawn on the phone, so the clean file is just drawn again.
+    png = (await renderLetteringPng(s.lettering)).png;
+    updateStencil(id, { cleanUri: writeBase64(id, 'clean.png', png), unlocked: true });
+    return true;
+  }
   const traceAgain = async () => traceImage(await loadImage(s.sourceUri), s).png;
   if (isDemoMode) {
     png = await traceAgain();
@@ -145,6 +153,43 @@ export async function unlockStencil(id: string): Promise<boolean> {
   }
   updateStencil(id, { cleanUri: writeBase64(id, 'clean.png', png), unlocked: true });
   return true;
+}
+
+/**
+ * Lettering stencils are drawn on the phone from bundled fonts. They never use an AI
+ * credit; without a plan the saved preview is watermarked like any other stencil.
+ */
+export async function makeLetteringStencil(spec: LetteringSpec): Promise<Stencil> {
+  const state = useStore.getState();
+  const clean = isSubscribed(state.account);
+  const { png, width, height } = await renderLetteringPng(spec);
+  const id = newId();
+  const cleanUri = clean ? writeBase64(id, 'clean.png', png) : null;
+  const previewUri = writeBase64(id, 'preview.png', clean ? png : watermark(png));
+  const firstLine = spec.text.split('\n').map((l) => l.trim()).find(Boolean) ?? 'Lettering';
+  const stencil: Stencil = {
+    id,
+    name: firstLine.length > 28 ? `${firstLine.slice(0, 27)}…` : firstLine,
+    category: 'Lettering',
+    style: 'outline',
+    weight: 'Medium',
+    portrait: false,
+    detail: 'simple',
+    createdAt: Date.now(),
+    // There's no photo: the lettering itself stands in as the source.
+    sourceUri: writeBase64(id, 'source.png', png),
+    previewUri,
+    cleanUri,
+    unlocked: clean,
+    engine: 'lettering',
+    lettering: spec,
+    pixelWidth: width,
+    pixelHeight: height,
+    // A name across a forearm is usually 8 to 12 cm.
+    widthCm: 10,
+  };
+  state.addStencil(stencil);
+  return stencil;
 }
 
 export const freeTrialSize = config.freeAiStencils;

@@ -99,6 +99,7 @@ export default function AddPhoto() {
             <Source icon="file" title="Files" onPress={files} />
             <Source icon="camera" title="Camera" onPress={snap} />
           </View>
+          <Source icon="pen" title="Lettering" subtitle="Type a name, date or quote and pick a tattoo font" onPress={() => router.push('/lettering')} />
         </>
       )}
 

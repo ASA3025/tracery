@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 
 import { CollectionPicker } from '@/components/CollectionPicker';
-import { BeforeAfter } from '@/components/StencilView';
+import { BeforeAfter, StencilView } from '@/components/StencilView';
 import { Button, Chip, IconButton, Pill, Screen, T, TopBar } from '@/components/ui';
 import { useDraft } from '@/lib/draft';
 import { unlockStencil } from '@/lib/stencils';
@@ -85,7 +85,17 @@ export default function Preview() {
         onBack={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
         right={<IconButton name="trash" label="Delete stencil" onPress={confirmDelete} />}
       />
-      <BeforeAfter photoUri={s.sourceUri} stencilUri={s.cleanUri ?? s.previewUri} height={400} />
+      {s.lettering ? (
+        <StencilView uri={s.cleanUri ?? s.previewUri} style={{ height: 260 }} />
+      ) : (
+        <BeforeAfter photoUri={s.sourceUri} stencilUri={s.cleanUri ?? s.previewUri} height={400} />
+      )}
+      {s.lettering ? (
+        <View style={styles.row}>
+          <Chip label="Edit lettering" on={false} onPress={() => router.push({ pathname: '/lettering', params: { from: s.id } })} />
+          <Pill tone="muted">No AI credit used</Pill>
+        </View>
+      ) : (
       <View style={styles.row}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, flex: 1 }}>
           {(['outline', 'shaded'] as const).map((st) => (
@@ -95,10 +105,11 @@ export default function Preview() {
         </View>
         {!subscribed ? <Pill tone="muted">{aiStencilsLeft(account)} free left</Pill> : null}
       </View>
+      )}
       {!s.unlocked ? (
         <T.Body>Happy with the lines? Unlock the clean, full-resolution file to print at true size.</T.Body>
       ) : (
-        <T.Body>Drag across the image to compare. Touch up any stray lines, then print at true size.</T.Body>
+        <T.Body>{s.lettering ? 'Touch up anything you like, then print at true size.' : 'Drag across the image to compare. Touch up any stray lines, then print at true size.'}</T.Body>
       )}
       <Button
         variant="secondary"

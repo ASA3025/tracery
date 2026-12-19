@@ -1,3 +1,4 @@
+import type { LetteringSpec } from './lettering';
 import type { PlanId } from './plans';
 
 export type StencilStyle = 'outline' | 'shaded';
@@ -6,7 +7,7 @@ export type LineWeight = 'Fine' | 'Medium' | 'Bold';
 export type Detail = 'simple' | 'detailed';
 export type Category = 'Flowers' | 'Portraits' | 'Lettering' | 'Geometric' | 'Other';
 /** Which engine drew the stencil. Never shown to users. */
-export type Engine = 'ai' | 'tracer';
+export type Engine = 'ai' | 'tracer' | 'lettering';
 
 export type Collection = { id: string; name: string };
 
@@ -37,6 +38,8 @@ export type Stencil = {
   widthCm: number;
   /** Set when this stencil was bent to fit the body from another one. */
   bentFrom?: string;
+  /** Set on lettering stencils: what was typed and how, so the clean file can be drawn again. */
+  lettering?: LetteringSpec;
   /** Last photo of the client's skin used in Skin preview. */
   skinPhotoUri?: string;
 };
