@@ -15,9 +15,13 @@ const MIN_GAP = 4;
 const SOLID_HALF_WIDTH = 9;
 // Small solid shapes (pupils, nostrils, solid dots in a pattern) stay solid.
 const KEEP_SOLID_FRAC = 0.0004;
-// Hatching drawn into leftover solid areas (Shaded): diagonal cross-hatch, period and line width in px.
-const HATCH_PERIOD = 9;
-const HATCH_WIDTH = 2;
+// Hatching drawn into leftover solid areas (Shaded): parallel lines running the same way as the strokes around
+// the area, period and line width in px (~0.9 mm apart at 15 cm). A finer or crossed pattern reads as grey
+// speckle on screen and prints muddy on thermal paper.
+const HATCH_PERIOD = 14;
+const HATCH_WIDTH = 3;
+// How far around a solid area (px) the surrounding strokes are read to pick the hatch direction.
+const HATCH_CONTEXT = 30;
 // Outline kept around an opened-up solid area.
 const RIM = 3;
 
@@ -118,36 +122,119 @@ export function removeStrays(mask: Mask): Mask {
   return { data: out, width: w, height: h };
 }
 
+// Small white pockets (px at 2400) inside a solid area are hatched over instead of getting their own outline,
+// which would scatter little rings through the hatching. Real light markings are far larger.
+const POCKET_MAX_AREA = 700;
+
+/** Fills enclosed paper components of at most `maxArea` px, in place. */
+function fillSmallHoles(m: Uint8Array, w: number, h: number, maxArea: number): void {
+  const paper = new Uint8Array(m.length);
+  for (let i = 0; i < m.length; i++) paper[i] = m[i] ? 0 : 1;
+  const { labels, sizes } = labelComponents({ data: paper, width: w, height: h });
+  for (let i = 0; i < m.length; i++) if (labels[i] && sizes[labels[i]] <= maxArea) m[i] = 1;
+}
+
+// White pinholes (px at 2400): the specks left inside crowded cross-hatching. Larger white cells are real gaps.
+const PINHOLE_MAX_AREA = 40;
+const PINHOLE_MAX_SIDE = 10;
+
+/**
+ * The mask with tiny enclosed white specks filled in. Over-dense cross-hatching
+ * turns into black with white pinholes, which reads as grey speckle and clogs on
+ * thermal paper; filled in, it is found as a solid area and redrawn as clean hatching.
+ */
+export function fillPinholes(mask: Mask): Mask {
+  const { width: w, height: h } = mask;
+  const paper = new Uint8Array(mask.data.length);
+  for (let i = 0; i < paper.length; i++) paper[i] = mask.data[i] ? 0 : 1;
+  const { labels, sizes } = labelComponents({ data: paper, width: w, height: h });
+  const x0 = new Int32Array(sizes.length).fill(w), x1 = new Int32Array(sizes.length).fill(-1);
+  const y0 = new Int32Array(sizes.length).fill(h), y1 = new Int32Array(sizes.length).fill(-1);
+  for (let i = 0; i < labels.length; i++) {
+    const l = labels[i];
+    if (!l || sizes[l] > PINHOLE_MAX_AREA) continue;
+    const x = i % w, y = (i / w) | 0;
+    if (x < x0[l]) x0[l] = x; if (x > x1[l]) x1[l] = x; if (y < y0[l]) y0[l] = y; if (y > y1[l]) y1[l] = y;
+  }
+  const out = new Uint8Array(mask.data);
+  for (let i = 0; i < labels.length; i++) {
+    const l = labels[i];
+    if (l && sizes[l] <= PINHOLE_MAX_AREA && x1[l] - x0[l] < PINHOLE_MAX_SIDE && y1[l] - y0[l] < PINHOLE_MAX_SIDE) out[i] = 1;
+  }
+  return { data: out, width: w, height: h };
+}
+
+/**
+ * For each solid area, the direction across the strokes drawn around it (unit vector per label), from the
+ * structure tensor of the ink edges in a ring around the area. Hatching laid along this keeps flowing with the
+ * drawing, e.g. where engraving lines converge and merge into a solid wedge. Areas with no clear strokes around
+ * them (a plain black shape) get 45 degree lines.
+ */
+function hatchDirections(mask: Mask, solid: Uint8Array): { labels: Int32Array; cos: Float64Array; sin: Float64Array } {
+  const { width: w, height: h } = mask;
+  const near = dilate({ data: solid, width: w, height: h }, HATCH_CONTEXT);
+  const { labels, sizes } = labelComponents(near);
+  const jxx = new Float64Array(sizes.length), jyy = new Float64Array(sizes.length), jxy = new Float64Array(sizes.length);
+  const m = mask.data;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const l = labels[i];
+      if (!l || solid[i]) continue;
+      const gx = m[i + 1] - m[i - 1];
+      const gy = m[i + w] - m[i - w];
+      if (!gx && !gy) continue;
+      jxx[l] += gx * gx; jyy[l] += gy * gy; jxy[l] += gx * gy;
+    }
+  }
+  const cos = new Float64Array(sizes.length), sin = new Float64Array(sizes.length);
+  for (let l = 1; l < sizes.length; l++) {
+    const diff = jxx[l] - jyy[l];
+    const coherence = Math.hypot(diff, 2 * jxy[l]) / Math.max(1e-9, jxx[l] + jyy[l]);
+    const a = coherence > 0.15 ? 0.5 * Math.atan2(2 * jxy[l], diff) : Math.PI / 4;
+    cos[l] = Math.cos(a);
+    sin[l] = Math.sin(a);
+  }
+  return { labels, cos, sin };
+}
+
 /**
  * Finds solid black areas and opens them up. Shaded: interior becomes
- * cross-hatching. Outline: interior is cleared, keeping the shape's outline.
+ * parallel hatching that follows the strokes around it. Outline: interior is cleared, keeping the shape's outline.
+ * `dense` (default: the mask itself) is used to find the areas: pass the mask with pinholes filled so that
+ * crowded cross-hatching (black with tiny white specks) counts as solid too.
  * Returns the mask and the share of ink that was converted.
  */
-export function openSolidAreas(mask: Mask, style: StencilStyle): { mask: Mask; converted: number } {
+export function openSolidAreas(mask: Mask, style: StencilStyle, dense: Mask = mask): { mask: Mask; converted: number } {
   const { width: w, height: h } = mask;
   const n = w * h;
-  const core = erode(mask, SOLID_HALF_WIDTH);
+  const core = erode(dense, SOLID_HALF_WIDTH);
   let coreInk = 0;
   for (let i = 0; i < n; i++) coreInk += core.data[i];
   if (!coreInk) return { mask, converted: 0 };
   // The solid regions themselves: the core grown back, clipped to the ink.
   const regrown = dilate(core, SOLID_HALF_WIDTH + 1);
   const solid = new Uint8Array(n);
-  for (let i = 0; i < n; i++) solid[i] = regrown.data[i] & mask.data[i];
+  for (let i = 0; i < n; i++) solid[i] = regrown.data[i] & dense.data[i];
   const { labels, sizes } = labelComponents({ data: solid, width: w, height: h });
   const keep = KEEP_SOLID_FRAC * n;
   const big = new Uint8Array(n);
   for (let i = 0; i < n; i++) if (labels[i] && sizes[labels[i]] >= keep) big[i] = 1;
+  fillSmallHoles(big, w, h, POCKET_MAX_AREA);
   const interior = erode({ data: big, width: w, height: h }, RIM).data;
+  const dir = style === 'shaded' ? hatchDirections(mask, big) : null;
   const out = new Uint8Array(mask.data);
   let converted = 0;
   for (let i = 0; i < n; i++) {
     if (!interior[i]) continue;
     converted++;
-    if (style === 'shaded') {
+    if (dir) {
       const x = i % w;
       const y = (i / w) | 0;
-      out[i] = (x + y) % HATCH_PERIOD < HATCH_WIDTH || (x - y + n) % HATCH_PERIOD < HATCH_WIDTH ? 1 : 0;
+      const l = dir.labels[i];
+      // Distance across the strokes (along the gradient), so the lines run with the strokes.
+      const d = x * dir.cos[l] + y * dir.sin[l];
+      out[i] = ((d % HATCH_PERIOD) + HATCH_PERIOD) % HATCH_PERIOD < HATCH_WIDTH ? 1 : 0;
     } else {
       out[i] = 0;
     }
@@ -164,7 +251,8 @@ export async function cleanAiDrawing(png: Buffer, weight: LineWeight, style: Ste
   if (ratio < 0.002 || ratio > 0.5) throw new UnusableDrawing(`ink ratio ${ratio.toFixed(3)}`);
   // Dotted guides are made of 5-40 px dots at this size, so only true noise goes.
   mask = removeSpecks(mask, Math.max(3, Math.round(n / 1_500_000)));
-  mask = openSolidAreas(mask, style).mask;
+  // Shaded: crowded cross-hatching (black with white pinholes) is opened up like solid black.
+  mask = openSolidAreas(mask, style, style === 'shaded' ? fillPinholes(mask) : mask).mask;
   mask = removeStrays(mask);
   if (inkRatio(mask) > 0.4) throw new UnusableDrawing(`ink ratio after clean-up ${inkRatio(mask).toFixed(3)}`);
   // Hatching is already dense: shaded stencils grow one step less so shadows stay light enough to read.

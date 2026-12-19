@@ -6,7 +6,7 @@ import sharp from 'sharp';
 
 import { stencilPrompt } from '../src/engine/gemini.js';
 import { bestDrawing, makeStencilImage } from '../src/engine/index.js';
-import { boldenDots, cleanAiDrawing, greyShare, inkMask, openSolidAreas, UnusableDrawing } from '../src/engine/postprocess.js';
+import { boldenDots, cleanAiDrawing, fillPinholes, greyShare, inkMask, openSolidAreas, UnusableDrawing } from '../src/engine/postprocess.js';
 import { dilate, dilateKeepGaps, inkRatio, maskToPng, removeSpecks, type Mask } from '../src/engine/raster.js';
 import { trace } from '../src/engine/tracer.js';
 import { watermark } from '../src/engine/watermark.js';
@@ -119,6 +119,35 @@ test('solid black areas become hatching (Shaded) or an outline (Outline); small 
   const { mask } = openSolidAreas({ data, width: w, height: w }, 'outline');
   assert.equal(mask.data[100 * w + 100], 1, 'pupil kept');
   assert.equal(mask.data[500 * w + 500], 0, 'big disc opened');
+});
+
+test('Shaded fills solid areas with clean parallel lines that follow the strokes around them, not a speckled grid', () => {
+  // Horizontal hatch strokes with a solid block in the middle (where strokes merged).
+  const w = 600;
+  const data = new Uint8Array(w * w);
+  for (let y = 100; y < 500; y++) for (let x = 50; x < 550; x++) if (y % 12 < 4) data[y * w + x] = 1;
+  for (let y = 200; y < 400; y++) for (let x = 200; x < 400; x++) data[y * w + x] = 1;
+  const { mask } = openSolidAreas({ data, width: w, height: w }, 'shaded');
+  // Inside the block every row is either all ink or all paper: horizontal lines, no grid of dots.
+  let mixedRows = 0, inkRows = 0;
+  for (let y = 230; y < 370; y++) {
+    let ink = 0;
+    for (let x = 230; x < 370; x++) ink += mask.data[y * w + x];
+    if (ink === 140) inkRows++;
+    else if (ink) mixedRows++;
+  }
+  assert.equal(mixedRows, 0, 'rows are uniform');
+  assert.ok(inkRows > 15 && inkRows < 70, `ink rows ${inkRows}`);
+});
+
+test('crowded cross-hatching (black with white pinholes) counts as solid; real gaps stay open', () => {
+  const w = 200;
+  const data = new Uint8Array(w * w).fill(1);
+  for (let y = 5; y < 195; y += 5) for (let x = 5; x < 195; x += 5) data[y * w + x] = 0; // 1 px pinholes
+  for (let y = 0; y < w; y++) for (let x = 90; x < 110; x++) data[y * w + x] = 0; // a 20 px wide white band
+  const filled = fillPinholes({ data, width: w, height: w });
+  assert.equal(filled.data[5 * w + 5], 1, 'pinhole filled');
+  assert.equal(filled.data[100 * w + 100], 0, 'band stays white');
 });
 
 test('grey shading is detected, and such a drawing is redrawn once', async () => {
