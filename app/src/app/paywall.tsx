@@ -11,7 +11,7 @@ import { unlockStencil } from '@/lib/stencils';
 import { isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 
-const PERKS = ['Portrait mode for faces and pets', 'No watermark, print at true size', 'PDF and PNG for thermal printers', 'One account on iPhone and Android'];
+const PERKS = ['Portrait mode for faces and pets', 'No watermark, print at true size', 'PDF and PNG for thermal printers', 'Outline or Shaded, ready in seconds'];
 
 export default function Paywall() {
   const { unlock } = useLocalSearchParams<{ unlock?: string }>();
