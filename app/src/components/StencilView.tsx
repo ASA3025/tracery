@@ -1,6 +1,8 @@
 import { Image } from 'expo-image';
-import { useRef, useState } from 'react';
-import { PanResponder, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useState } from 'react';
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { colors, fonts } from '@/lib/theme';
 
@@ -19,53 +21,88 @@ export function StencilView({ uri, style, mirror = false }: { uri: string; style
   );
 }
 
-/** Drag to compare the original photo (left) with the stencil (right). */
+/**
+ * Compare the original photo (left) with the stencil (right).
+ * Drag sideways anywhere on the image and the divider follows your finger;
+ * tap to jump it there. Runs on the UI thread (Reanimated) so it stays smooth,
+ * and only grabs horizontal drags so the screen still scrolls vertically.
+ */
 export function BeforeAfter({ photoUri, stencilUri, height = 380 }: { photoUri: string; stencilUri: string; height?: number }) {
   const [width, setWidth] = useState(0);
-  const [pos, setPos] = useState(0.46);
-  const widthRef = useRef(0);
-  const responder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: (e) => widthRef.current && setPos(clamp(e.nativeEvent.locationX / widthRef.current)),
-      onPanResponderMove: (e) => widthRef.current && setPos(clamp(e.nativeEvent.locationX / widthRef.current)),
-    }),
-  ).current;
-  const split = width * pos;
+  const w = useSharedValue(0);
+  const pos = useSharedValue(START);
+  const [a11yPos, setA11yPos] = useState(START);
+
+  const pan = usePanGesture({
+    maxPointers: 1,
+    activeOffsetX: [-4, 4],
+    failOffsetY: [-12, 12],
+    onActivate: (e) => {
+      'worklet';
+      if (w.value) pos.value = clamp(e.x / w.value);
+    },
+    onUpdate: (e) => {
+      'worklet';
+      if (w.value) pos.value = clamp(e.x / w.value);
+    },
+  });
+  const tap = useTapGesture({
+    maxDuration: 400,
+    onActivate: (e) => {
+      'worklet';
+      if (w.value) pos.value = withTiming(clamp(e.x / w.value), { duration: 220 });
+    },
+  });
+  const gesture = useCompetingGestures(pan, tap);
+
+  const revealStyle = useAnimatedStyle(() => ({ left: w.value * pos.value }));
+  const handleStyle = useAnimatedStyle(() => ({ left: w.value * pos.value - 1 }));
+
+  const nudge = (d: number) => {
+    const next = clamp(pos.value + d);
+    pos.value = withTiming(next, { duration: 180 });
+    setA11yPos(next);
+  };
+
   return (
-    <View
-      style={[styles.compare, { height }]}
-      onLayout={(e) => {
-        widthRef.current = e.nativeEvent.layout.width;
-        setWidth(e.nativeEvent.layout.width);
-      }}
-      accessible
-      accessibilityRole="adjustable"
-      accessibilityLabel="Compare photo and stencil"
-      accessibilityValue={{ min: 0, max: 100, now: Math.round(pos * 100) }}
-      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      onAccessibilityAction={(e) => setPos((p) => clamp(p + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1)))}
-      {...responder.panHandlers}
-    >
-      <Image source={{ uri: photoUri }} contentFit="cover" style={StyleSheet.absoluteFill} />
-      <View pointerEvents="none" style={[styles.reveal, { left: split }]}>
-        <View style={[styles.paper, { position: 'absolute', top: 0, bottom: 0, right: 0, width, borderRadius: 0 }]}>
-          <Image source={{ uri: stencilUri }} tintColor={colors.line} contentFit="contain" style={[StyleSheet.absoluteFill, { margin: 10 }]} />
+    <GestureDetector gesture={gesture}>
+      <View
+        style={[styles.compare, { height }]}
+        onLayout={(e) => {
+          w.value = e.nativeEvent.layout.width;
+          setWidth(e.nativeEvent.layout.width);
+        }}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel="Compare photo and stencil"
+        accessibilityHint="Drag sideways or tap to move the divider"
+        accessibilityValue={{ min: 0, max: 100, now: Math.round(a11yPos * 100) }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={(e) => nudge(e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1)}
+      >
+        <Image source={{ uri: photoUri }} contentFit="cover" style={StyleSheet.absoluteFill} />
+        <Animated.View pointerEvents="none" style={[styles.reveal, revealStyle]}>
+          <View style={[styles.paper, { position: 'absolute', top: 0, bottom: 0, right: 0, width, borderRadius: 0 }]}>
+            <Image source={{ uri: stencilUri }} tintColor={colors.line} contentFit="contain" style={[StyleSheet.absoluteFill, { margin: 10 }]} />
+          </View>
+        </Animated.View>
+        <Animated.View pointerEvents="none" style={[styles.handle, handleStyle]}>
+          <View style={styles.knob}><Text style={styles.knobText}>‹ ›</Text></View>
+        </Animated.View>
+        <View pointerEvents="none" style={styles.labels}>
+          <Text style={styles.tag}>Photo</Text>
+          <Text style={styles.tag}>Stencil</Text>
         </View>
       </View>
-      <View pointerEvents="none" style={[styles.handle, { left: split - 1 }]}>
-        <View style={styles.knob}><Text style={styles.knobText}>‹ ›</Text></View>
-      </View>
-      <View pointerEvents="none" style={styles.labels}>
-        <Text style={styles.tag}>Photo</Text>
-        <Text style={styles.tag}>Stencil</Text>
-      </View>
-    </View>
+    </GestureDetector>
   );
 }
 
-const clamp = (v: number) => Math.max(0.02, Math.min(0.98, v));
+const START = 0.5;
+const clamp = (v: number) => {
+  'worklet';
+  return Math.max(0.02, Math.min(0.98, v));
+};
 
 const styles = StyleSheet.create({
   paper: { backgroundColor: colors.paper, borderRadius: 14, overflow: 'hidden' },

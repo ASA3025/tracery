@@ -17,6 +17,23 @@ type Weight = '-1' | '0' | '1' | '2';
 const WEIGHT_LABELS: Record<Weight, string> = { '-1': 'Thinner', '0': 'As drawn', '1': 'Thicker', '2': 'Bolder' };
 /** Pixels of growth per step, scaled so a step looks the same at any file size (about 0.1 mm at 15 cm wide). */
 const weightPx = (w: Weight, image: SkImage) => Number(w) * Math.max(1, image.width() / 1600);
+type ViewState = { zoom: number; ox: number; oy: number };
+type Box = { w: number; h: number };
+
+/** Where the drawing sits on screen: fitted, zoomed, then moved by the pan offset. */
+function placeView(iw: number, ih: number, box: Box, v: ViewState) {
+  const scale = Math.min(box.w / iw, box.h / ih) * v.zoom;
+  return { scale, x: (box.w - iw * scale) / 2 + v.ox, y: (box.h - ih * scale) / 2 + v.oy };
+}
+
+/** Keep the zoomed drawing covering the canvas instead of sliding off into empty space. */
+function clampView(iw: number, ih: number, box: Box, v: ViewState): ViewState {
+  const scale = Math.min(box.w / iw, box.h / ih) * v.zoom;
+  const mx = Math.max(0, (iw * scale - box.w) / 2);
+  const my = Math.max(0, (ih * scale - box.h) / 2);
+  return { zoom: v.zoom, ox: Math.max(-mx, Math.min(mx, v.ox)), oy: Math.max(-my, Math.min(my, v.oy)) };
+}
+
 const TOOLS: { tool: Tool; label: string; size: string }[] = [
   { tool: 'erase', label: 'Erase', size: 'Eraser' },
   { tool: 'pen', label: 'Draw', size: 'Pen' },
@@ -32,22 +49,21 @@ export default function TouchUp() {
   const [tool, setTool] = useState<Tool>('erase');
   const [size, setSize] = useState(18);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
-  const [zoom, setZoom] = useState(1);
+  // Pinch zoom and where the zoomed picture has been moved to (screen px from centred).
+  const [view, setView] = useState({ zoom: 1, ox: 0, oy: 0 });
+  const zoom = view.zoom;
   const [saving, setSaving] = useState(false);
   const [weight, setWeight] = useState<Weight>('0');
-  const zoomStart = useRef(1);
+  const pinchStart = useRef<{ zoom: number; at: { x: number; y: number } } | null>(null);
   const current = useRef<Stroke | null>(null);
   // The stroke being drawn, mirrored from the ref so the canvas redraws as it grows.
   const [live, setLive] = useState<Stroke | null>(null);
 
-  // Fit the line art inside the canvas, then apply the pinch zoom around the centre.
-  const fit = useMemo(() => {
-    if (!image || !box.w) return null;
-    const scale = Math.min(box.w / image.width(), box.h / image.height()) * zoom;
-    const w = image.width() * scale;
-    const h = image.height() * scale;
-    return { scale, x: (box.w - w) / 2, y: (box.h - h) / 2 };
-  }, [image, box, zoom]);
+  // Fit the line art inside the canvas, then apply the pinch zoom and pan.
+  const fit = useMemo(
+    () => (image && box.w ? placeView(image.width(), image.height(), box, view) : null),
+    [image, box, view],
+  );
 
   // Finished edits, baked in order; only the stroke being drawn is previewed live on top.
   const baked = useMemo(() => {
@@ -82,11 +98,28 @@ export default function TouchUp() {
   const pinch = usePinchGesture({
     runOnJS: true,
     onBegin: () => {
-      zoomStart.current = zoom;
       current.current = null;
       setLive(null);
     },
-    onUpdate: (e) => setZoom(Math.max(1, Math.min(5, zoomStart.current * e.scale))),
+    onActivate: (e) => {
+      // Remember which point of the drawing is under the fingers, so it stays there.
+      pinchStart.current = fit ? { zoom, at: toImage(e.focalX, e.focalY) } : null;
+    },
+    onUpdate: (e) => {
+      const start = pinchStart.current;
+      if (!start || !image || !box.w) return;
+      const next = Math.max(1, Math.min(5, start.zoom * e.scale));
+      // Zoom about the pinch point; moving both fingers drags the picture around.
+      const base = placeView(image.width(), image.height(), box, { zoom: next, ox: 0, oy: 0 });
+      setView(clampView(image.width(), image.height(), box, {
+        zoom: next,
+        ox: e.focalX - (base.x + start.at.x * base.scale),
+        oy: e.focalY - (base.y + start.at.y * base.scale),
+      }));
+    },
+    onFinalize: () => {
+      pinchStart.current = null;
+    },
   });
   const gesture = useSimultaneousGestures(pan, pinch);
 
@@ -157,7 +190,7 @@ export default function TouchUp() {
               </Group>
             </Canvas>
           ) : null}
-          <Text style={styles.zoom}>Pinch to zoom · {Math.round(zoom * 100)}%</Text>
+          <Text style={styles.zoom}>{zoom > 1.01 ? `${Math.round(zoom * 100)}% · two fingers to move` : 'Pinch to zoom'}</Text>
         </View>
       </GestureDetector>
       <View style={styles.panel}>
