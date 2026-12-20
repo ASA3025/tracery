@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { checkSecret, hashSecret, issueToken, newResetCode, normaliseEmail, PASSWORD_MIN, validEmail, verifyApple, verifyGoogle, verifyToken, type VerifiedIdentity } from './auth.js';
 import { config } from './config.js';
 import { canUseAi, chargeAi, isSubscribed, publicAccount, startPeriod, addTopUp } from './credits.js';
-import { claimWaitlist, newId, stencils, users, type User } from './db.js';
+import { claimWaitlist, hasIdentity, library, newId, stencils, users, type User } from './db.js';
 import { drawStencil } from './engine/gemini.js';
 import { analyzePhoto, aiConfigured } from './engine/gemini.js';
 import { makeStencilImage, normalisePhoto } from './engine/index.js';
@@ -13,7 +13,7 @@ import { watermark } from './engine/watermark.js';
 import { PLANS, TOP_UP, type PlanId } from './plans.js';
 import { mailConfigured, sendMail, type Mailer } from './mail.js';
 import { handleRevenueCatEvent, syncFromRevenueCat } from './revenuecat.js';
-import { storage } from './storage.js';
+import { storage, validLibraryId, validLibraryName } from './storage.js';
 
 type Env = { Variables: { user: User } };
 
@@ -40,11 +40,19 @@ export function createApp(deps: AppDeps = {}) {
   const session = async (c: Context<Env>, user: User) => c.json({ token: await issueToken(user.id), account: publicAccount(user) });
 
   app.post('/v1/auth/guest', async (c) => {
-    const { installId } = await c.req.json<{ installId?: string }>();
+    const { installId, resume } = await c.req.json<{ installId?: string; resume?: boolean }>();
     if (!installId || installId.length < 8 || installId.length > 128) return c.json({ error: 'installId required' }, 400);
     // One guest account per install, so reinstalling the app or clearing data doesn't refill free stencils.
-    const user = users.byInstall(installId) ?? users.create({ install_id: installId });
-    return session(c, user);
+    let user = users.byInstall(installId);
+    // This phone's account was upgraded to Apple/Google/email. `resume` (an expired session) keeps
+    // using it; otherwise the artist signed out and chose "Continue without an account", so they
+    // must not land back in that account. They get a fresh guest with no free stencils: this
+    // phone's free trial was already used.
+    if (user && hasIdentity(user) && !resume) {
+      users.detachInstall(user.id);
+      user = users.update(users.create({ install_id: installId }).id, { free_left: 0 });
+    }
+    return session(c, user ?? users.create({ install_id: installId }));
   });
 
   app.post('/v1/auth/apple', async (c) => {
@@ -189,6 +197,90 @@ export function createApp(deps: AppDeps = {}) {
     await storage.deleteUser(user.id);
     users.delete(user.id);
     return c.json({ ok: true });
+  });
+
+  // ---------- library backup (signed-in artists only) ----------
+  const LIBRARY_MAX = 5000;
+  const libFiles = bodyLimit({ maxSize: 25 * 1024 * 1024, onError: (c) => c.json({ error: 'That file is too big to back up' }, 413) });
+  const signedIn = (c: Context<Env>) =>
+    hasIdentity(c.get('user')) ? null : c.json({ error: 'Sign in to back up your library', code: 'guest' }, 403);
+
+  app.get('/v1/library', (c) => {
+    const denied = signedIn(c);
+    if (denied) return denied;
+    const userId = c.get('user').id;
+    const cols = library.collections(userId);
+    return c.json({
+      stencils: library.list(userId).map((r) => ({
+        id: r.id,
+        deleted: r.deleted === 1,
+        updatedAt: r.updated_at,
+        files: JSON.parse(r.files) as string[],
+        meta: r.deleted ? null : JSON.parse(r.meta),
+      })),
+      collections: cols ? { list: JSON.parse(cols.data), updatedAt: cols.updated_at } : null,
+    });
+  });
+
+  app.put('/v1/library/stencils/:id', async (c) => {
+    const denied = signedIn(c);
+    if (denied) return denied;
+    const id = c.req.param('id');
+    if (!validLibraryId(id)) return c.json({ error: 'Bad stencil id' }, 400);
+    const { meta } = await c.req.json<{ meta?: unknown }>();
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return c.json({ error: 'meta required' }, 400);
+    const json = JSON.stringify(meta);
+    if (json.length > 64 * 1024) return c.json({ error: 'Stencil details too big' }, 413);
+    const userId = c.get('user').id;
+    const existing = library.get(userId, id);
+    if ((!existing || existing.deleted) && library.count(userId) >= LIBRARY_MAX) return c.json({ error: 'Your backup is full', code: 'full' }, 507);
+    return c.json({ updatedAt: library.put(userId, id, json), files: existing && !existing.deleted ? JSON.parse(existing.files) : [] });
+  });
+
+  app.put('/v1/library/stencils/:id/files/:name', libFiles, async (c) => {
+    const denied = signedIn(c);
+    if (denied) return denied;
+    const { id, name } = c.req.param();
+    if (!validLibraryId(id) || !validLibraryName(name)) return c.json({ error: 'Bad file name' }, 400);
+    const userId = c.get('user').id;
+    const row = library.get(userId, id);
+    if (!row || row.deleted) return c.json({ error: 'Back up the stencil first' }, 404);
+    const bytes = Buffer.from(await c.req.arrayBuffer());
+    if (!bytes.length) return c.json({ error: 'Empty file' }, 400);
+    await storage.putLibraryFile(userId, id, name, bytes);
+    const files = [...new Set([...(JSON.parse(row.files) as string[]), name])];
+    return c.json({ updatedAt: library.setFiles(userId, id, files), files });
+  });
+
+  app.get('/v1/library/stencils/:id/files/:name', async (c) => {
+    const denied = signedIn(c);
+    if (denied) return denied;
+    const { id, name } = c.req.param();
+    if (!validLibraryId(id) || !validLibraryName(name)) return c.json({ error: 'Bad file name' }, 400);
+    const bytes = await storage.getLibraryFile(c.get('user').id, id, name);
+    if (!bytes) return c.json({ error: 'File not found' }, 404);
+    return c.body(new Uint8Array(bytes), 200, { 'Content-Type': name.endsWith('.png') ? 'image/png' : 'image/jpeg' });
+  });
+
+  app.delete('/v1/library/stencils/:id', async (c) => {
+    const denied = signedIn(c);
+    if (denied) return denied;
+    const id = c.req.param('id');
+    if (!validLibraryId(id)) return c.json({ error: 'Bad stencil id' }, 400);
+    const userId = c.get('user').id;
+    await storage.deleteLibraryStencil(userId, id);
+    return c.json({ updatedAt: library.remove(userId, id) });
+  });
+
+  app.put('/v1/library/collections', async (c) => {
+    const denied = signedIn(c);
+    if (denied) return denied;
+    const { list } = await c.req.json<{ list?: unknown }>();
+    if (!Array.isArray(list) || list.length > 500) return c.json({ error: 'list required' }, 400);
+    const clean = list
+      .filter((x): x is { id: string; name: string } => typeof x?.id === 'string' && typeof x?.name === 'string')
+      .map((x) => ({ id: x.id.slice(0, 64), name: x.name.slice(0, 80) }));
+    return c.json({ updatedAt: library.putCollections(c.get('user').id, JSON.stringify(clean)) });
   });
 
   const upload = bodyLimit({ maxSize: config.maxUploadBytes, onError: (c) => c.json({ error: 'That photo is too big (max 15 MB)' }, 413) });

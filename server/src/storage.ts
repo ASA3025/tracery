@@ -11,6 +11,18 @@ const safe = (id: string) => {
   if (!/^[a-z]+_[a-z0-9]+$/i.test(id)) throw new Error('bad id');
   return id;
 };
+/** App-made stencil ids (lowercase letters, digits, underscore). */
+export const validLibraryId = (id: string) => /^[a-z0-9_]{4,64}$/i.test(id);
+/** File names the app saves: preview.png, clean.png, source.jpg, skin-123.jpg ... */
+export const validLibraryName = (name: string) => /^[a-z0-9_-]{1,48}\.(png|jpg|jpeg)$/i.test(name);
+const safeLib = (id: string) => {
+  if (!validLibraryId(id)) throw new Error('bad id');
+  return id;
+};
+const safeName = (name: string) => {
+  if (!validLibraryName(name)) throw new Error('bad name');
+  return name;
+};
 const path = (userId: string, id: string) => join(config.storageDir, safe(userId), `${safe(id)}.png`);
 
 export const storage = {
@@ -24,6 +36,22 @@ export const storage = {
     } catch {
       return null;
     }
+  },
+  /** Library backup files: <user>/lib/<stencil id>/<name>. */
+  async putLibraryFile(userId: string, stencilId: string, name: string, bytes: Buffer) {
+    const dir = join(config.storageDir, safe(userId), 'lib', safeLib(stencilId));
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, safeName(name)), bytes);
+  },
+  async getLibraryFile(userId: string, stencilId: string, name: string): Promise<Buffer | null> {
+    try {
+      return await readFile(join(config.storageDir, safe(userId), 'lib', safeLib(stencilId), safeName(name)));
+    } catch {
+      return null;
+    }
+  },
+  async deleteLibraryStencil(userId: string, stencilId: string) {
+    await rm(join(config.storageDir, safe(userId), 'lib', safeLib(stencilId)), { recursive: true, force: true });
   },
   async deleteUser(userId: string) {
     await rm(join(config.storageDir, safe(userId)), { recursive: true, force: true });

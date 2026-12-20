@@ -42,7 +42,20 @@ export type Stencil = {
   lettering?: LetteringSpec;
   /** Last photo of the client's skin used in Skin preview. */
   skinPhotoUri?: string;
+  // ---- library backup (see lib/sync.ts); never shown ----
+  /** Bumped on every change. Missing on stencils saved before backup existed (counts as 1). */
+  rev?: number;
+  /** The rev last backed up to the artist's account. */
+  syncedRev?: number;
+  /** Local file uri backed up for each file field, so unchanged files aren't sent again. */
+  syncedFiles?: Partial<Record<StencilFileField, string>>;
+  /** Server time of the backup copy this phone has seen. */
+  remoteUpdatedAt?: number;
 };
+
+/** The Stencil fields that point at files on the phone. */
+export const STENCIL_FILE_FIELDS = ['sourceUri', 'previewUri', 'cleanUri', 'skinPhotoUri'] as const;
+export type StencilFileField = (typeof STENCIL_FILE_FIELDS)[number];
 
 export type Account = {
   userId: string | null;

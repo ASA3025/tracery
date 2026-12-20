@@ -2,7 +2,7 @@
 import { File } from 'expo-file-system';
 
 import { config } from './config';
-import type { Account, LineWeight, PhotoAnalysis, StencilResult, StencilStyle, Detail } from './types';
+import type { Account, Collection, LineWeight, PhotoAnalysis, StencilResult, StencilStyle, Detail } from './types';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) {
@@ -14,6 +14,7 @@ let authToken: string | null = null;
 export const setAuthToken = (t: string | null) => {
   authToken = t;
 };
+export const getAuthToken = () => authToken;
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -46,8 +47,13 @@ const photoPart = (uri: string) =>
 
 type AuthResponse = { token: string; account: Partial<Account> };
 
+export type BackupStencil = { id: string; deleted: boolean; updatedAt: number; files: string[]; meta: Record<string, unknown> | null };
+export type Backup = { stencils: BackupStencil[]; collections: { list: Collection[]; updatedAt: number } | null };
+
 export const api = {
-  guest: (installId: string) => request<AuthResponse>('/v1/auth/guest', { method: 'POST', body: JSON.stringify({ installId }) }),
+  /** `resume`: our session expired, so carry on with this phone's account even if it is a signed-in one. */
+  guest: (installId: string, resume = false) =>
+    request<AuthResponse>('/v1/auth/guest', { method: 'POST', body: JSON.stringify({ installId, resume }) }),
   apple: (identityToken: string, fullName: string | null, installId: string) =>
     request<AuthResponse>('/v1/auth/apple', { method: 'POST', body: JSON.stringify({ identityToken, fullName, installId }) }),
   google: (idToken: string, installId: string) =>
@@ -79,6 +85,20 @@ export const api = {
   },
   /** Clean file for a stencil made during the free trial, once the user is subscribed. */
   unlock: (id: string) => request<{ cleanPng: string }>(`/v1/stencils/${id}/unlock`, { method: 'POST' }),
+  // ---------- library backup ----------
+  library: () => request<Backup>('/v1/library'),
+  libraryPut: (id: string, meta: Record<string, unknown>) =>
+    request<{ updatedAt: number; files: string[] }>(`/v1/library/stencils/${id}`, { method: 'PUT', body: JSON.stringify({ meta }) }),
+  libraryPutFile: (id: string, name: string, bytes: Uint8Array) =>
+    request<{ updatedAt: number; files: string[] }>(`/v1/library/stencils/${id}/files/${name}`, {
+      method: 'PUT',
+      body: bytes as unknown as BodyInit,
+      headers: { 'Content-Type': 'application/octet-stream' },
+    }),
+  libraryFileUrl: (id: string, name: string) => `${config.apiUrl}/v1/library/stencils/${id}/files/${name}`,
+  libraryDelete: (id: string) => request<{ updatedAt: number }>(`/v1/library/stencils/${id}`, { method: 'DELETE' }),
+  libraryCollections: (list: Collection[]) =>
+    request<{ updatedAt: number }>('/v1/library/collections', { method: 'PUT', body: JSON.stringify({ list }) }),
   /** Ask the server to re-read the RevenueCat subscriber right after a purchase. */
   syncPurchases: () => request<{ account: Partial<Account> }>('/v1/purchases/sync', { method: 'POST' }),
 };

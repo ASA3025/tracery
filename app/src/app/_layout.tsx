@@ -12,6 +12,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { bootstrapSession } from '@/lib/auth';
 import { useStore } from '@/lib/store';
+import { startLibrarySync } from '@/lib/sync';
 import { colors } from '@/lib/theme';
 
 void SplashScreen.preventAutoHideAsync();
@@ -32,7 +33,7 @@ export default function RootLayout() {
   const hydrated = useStore((s) => s.hydrated);
 
   useEffect(() => {
-    if (hydrated) void bootstrapSession();
+    if (hydrated) void bootstrapSession().finally(startLibrarySync);
   }, [hydrated]);
 
   useEffect(() => {

@@ -86,7 +86,7 @@ export async function refreshSession() {
   useStore.getState().updateAccount({ token: null });
   setAuthToken(null);
   if (isDemoMode) return;
-  const { token, account } = await api.guest(await installId());
+  const { token, account } = await api.guest(await installId(), true);
   apply(token, account, useStore.getState().account.signedInWith ?? 'guest');
 }
 
