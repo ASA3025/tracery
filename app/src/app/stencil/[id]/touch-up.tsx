@@ -1,4 +1,4 @@
-import { BlendColor, BlendMode, Canvas, Group, Image as SkImageView, ImageFormat, Morphology, Path, Skia, useImage, type SkImage, type SkPath } from '@shopify/react-native-skia';
+import { BlendColor, Canvas, Group, Image as SkImageView, ImageFormat, Morphology, Path, useImage, type SkImage } from '@shopify/react-native-skia';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -10,23 +10,18 @@ import { Button, IconButton, Screen, Segmented, TopBar } from '@/components/ui';
 import { writeBase64 } from '@/lib/files';
 import { useStencil, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
+import { applyEdits, boldPx, brushArea, toPath, type Stroke, type Tool } from '@/lib/touchup';
 
-type Tool = 'erase' | 'pen';
 /** Line weight change without making a new stencil: −1 thinner … +2 bolder. */
 type Weight = '-1' | '0' | '1' | '2';
 const WEIGHT_LABELS: Record<Weight, string> = { '-1': 'Thinner', '0': 'As drawn', '1': 'Thicker', '2': 'Bolder' };
 /** Pixels of growth per step, scaled so a step looks the same at any file size (about 0.1 mm at 15 cm wide). */
 const weightPx = (w: Weight, image: SkImage) => Number(w) * Math.max(1, image.width() / 1600);
-type Stroke = { tool: Tool; width: number; points: { x: number; y: number }[] };
-
-const toPath = (pts: Stroke['points']): SkPath => {
-  const p = Skia.PathBuilder.Make();
-  if (!pts.length) return p.build();
-  p.moveTo(pts[0].x, pts[0].y);
-  if (pts.length === 1) p.lineTo(pts[0].x + 0.1, pts[0].y);
-  for (let i = 1; i < pts.length; i++) p.lineTo(pts[i].x, pts[i].y);
-  return p.build();
-};
+const TOOLS: { tool: Tool; label: string; size: string }[] = [
+  { tool: 'erase', label: 'Erase', size: 'Eraser' },
+  { tool: 'pen', label: 'Draw', size: 'Pen' },
+  { tool: 'bold', label: 'Bold', size: 'Brush' },
+];
 
 export default function TouchUp() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -42,7 +37,8 @@ export default function TouchUp() {
   const [weight, setWeight] = useState<Weight>('0');
   const zoomStart = useRef(1);
   const current = useRef<Stroke | null>(null);
-  const [, force] = useState(0);
+  // The stroke being drawn, mirrored from the ref so the canvas redraws as it grows.
+  const [live, setLive] = useState<Stroke | null>(null);
 
   // Fit the line art inside the canvas, then apply the pinch zoom around the centre.
   const fit = useMemo(() => {
@@ -53,6 +49,13 @@ export default function TouchUp() {
     return { scale, x: (box.w - w) / 2, y: (box.h - h) / 2 };
   }, [image, box, zoom]);
 
+  // Finished edits, baked in order; only the stroke being drawn is previewed live on top.
+  const baked = useMemo(() => {
+    if (!image) return null;
+    const grow = weightPx(weight, image);
+    return strokes.length || grow ? applyEdits(image, strokes, grow) : image;
+  }, [image, strokes, weight]);
+
   const toImage = (x: number, y: number) => (fit ? { x: (x - fit.x) / fit.scale, y: (y - fit.y) / fit.scale } : { x, y });
 
   const pan = usePanGesture({
@@ -62,16 +65,17 @@ export default function TouchUp() {
     onBegin: (e) => {
       if (!fit) return;
       current.current = { tool, width: size / fit.scale, points: [toImage(e.x, e.y)] };
-      force((n) => n + 1);
+      setLive({ ...current.current });
     },
     onUpdate: (e) => {
       if (!current.current) return;
       current.current.points.push(toImage(e.x, e.y));
-      force((n) => n + 1);
+      setLive({ ...current.current });
     },
     onFinalize: () => {
       const stroke = current.current;
       current.current = null;
+      setLive(null);
       if (stroke) setStrokes((all) => [...all, stroke]);
     },
   });
@@ -80,6 +84,7 @@ export default function TouchUp() {
     onBegin: () => {
       zoomStart.current = zoom;
       current.current = null;
+      setLive(null);
     },
     onUpdate: (e) => setZoom(Math.max(1, Math.min(5, zoomStart.current * e.scale))),
   });
@@ -87,14 +92,13 @@ export default function TouchUp() {
 
   if (!s) return <Redirect href="/(tabs)" />;
 
-  const all = current.current ? [...strokes, current.current] : strokes;
 
   const save = async () => {
     if (!image) return;
     if (!strokes.length && weight === '0') return router.back();
     setSaving(true);
     try {
-      const png = render(image, strokes, weightPx(weight, image));
+      const png = applyEdits(image, strokes, weightPx(weight, image)).encodeToBase64(ImageFormat.PNG, 100);
       updateStencil(s.id, { cleanUri: writeBase64(s.id, 'clean.png', png) });
       router.back();
     } catch (e) {
@@ -123,25 +127,33 @@ export default function TouchUp() {
       </View>
       <GestureDetector gesture={gesture}>
         <View style={styles.paper} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-          {image && fit ? (
+          {image && baked && fit ? (
             <Canvas style={StyleSheet.absoluteFill}>
               <Group transform={[{ translateX: fit.x }, { translateY: fit.y }, { scale: fit.scale }]} layer>
-                <SkImageView image={image} x={0} y={0} width={image.width()} height={image.height()}>
+                <SkImageView image={baked} x={0} y={0} width={image.width()} height={image.height()}>
                   <BlendColor color={colors.line} mode="srcIn" />
-                  {weight !== '0' ? <Morphology operator={Number(weight) > 0 ? 'dilate' : 'erode'} radius={Math.abs(weightPx(weight, image))} /> : null}
                 </SkImageView>
-                {all.map((st, i) => (
+                {live && live.tool === 'bold' ? (
+                  <>
+                    <Group clip={brushArea(live)}>
+                      <SkImageView image={baked} x={0} y={0} width={image.width()} height={image.height()}>
+                        <BlendColor color={colors.line} mode="srcIn" />
+                        <Morphology operator="dilate" radius={boldPx(image.width())} />
+                      </SkImageView>
+                    </Group>
+                    <Path path={toPath(live.points)} style="stroke" strokeWidth={live.width} strokeCap="round" strokeJoin="round" color={colors.accent} opacity={0.18} />
+                  </>
+                ) : live ? (
                   <Path
-                    key={i}
-                    path={toPath(st.points)}
+                    path={toPath(live.points)}
                     style="stroke"
-                    strokeWidth={st.width}
+                    strokeWidth={live.width}
                     strokeCap="round"
                     strokeJoin="round"
                     color={colors.line}
-                    blendMode={st.tool === 'erase' ? 'clear' : 'srcOver'}
+                    blendMode={live.tool === 'erase' ? 'clear' : 'srcOver'}
                   />
-                ))}
+                ) : null}
               </Group>
             </Canvas>
           ) : null}
@@ -149,14 +161,15 @@ export default function TouchUp() {
         </View>
       </GestureDetector>
       <View style={styles.panel}>
+        {tool === 'bold' ? <Text style={styles.hint}>Paint over the lines you want bolder. Paint again to go bolder still.</Text> : null}
         <Segmented<Weight> options={['-1', '0', '1', '2']} labels={WEIGHT_LABELS} value={weight} onChange={setWeight} />
         <View style={styles.sizeRow}>
-          <Text style={styles.sizeLabel}>{tool === 'erase' ? 'Eraser' : 'Pen'} size</Text>
+          <Text style={styles.sizeLabel}>{TOOLS.find((t) => t.tool === tool)!.size} size</Text>
           <Text style={styles.sizeValue}>{size} px</Text>
         </View>
-        <Slider value={size} min={4} max={48} onChange={setSize} label={`${tool === 'erase' ? 'Eraser' : 'Pen'} size`} />
+        <Slider value={size} min={4} max={48} onChange={setSize} label={`${TOOLS.find((t) => t.tool === tool)!.size} size`} />
         <View style={styles.tools}>
-          {(['erase', 'pen'] as Tool[]).map((t) => {
+          {TOOLS.map(({ tool: t, label }) => {
             const on = tool === t;
             return (
               <Pressable
@@ -166,8 +179,8 @@ export default function TouchUp() {
                 onPress={() => setTool(t)}
                 style={[styles.tool, on && { backgroundColor: colors.accent }]}
               >
-                <Icon name={t === 'erase' ? 'erase' : 'pen'} color={on ? colors.accentInk : colors.bone} />
-                <Text style={[styles.toolText, { color: on ? colors.accentInk : colors.bone }]}>{t === 'erase' ? 'Erase' : 'Draw line'}</Text>
+                <Icon name={t} color={on ? colors.accentInk : colors.bone} />
+                <Text style={[styles.toolText, { color: on ? colors.accentInk : colors.bone }]}>{label}</Text>
               </Pressable>
             );
           })}
@@ -176,30 +189,6 @@ export default function TouchUp() {
       </View>
     </Screen>
   );
-}
-
-/** Bakes the edits into a full-resolution black-on-transparent PNG. */
-function render(image: SkImage, strokes: Stroke[], grow: number): string {
-  const w = image.width();
-  const h = image.height();
-  const surface = Skia.Surface.MakeOffscreen(w, h) ?? Skia.Surface.Make(w, h);
-  if (!surface) throw new Error('Could not create image');
-  const canvas = surface.getCanvas();
-  canvas.clear(Skia.Color('transparent'));
-  const base = Skia.Paint();
-  if (grow) base.setImageFilter(grow > 0 ? Skia.ImageFilter.MakeDilate(grow, grow, null) : Skia.ImageFilter.MakeErode(-grow, -grow, null));
-  canvas.drawImage(image, 0, 0, base);
-  for (const st of strokes) {
-    const paint = Skia.Paint();
-    paint.setStyle(1);
-    paint.setStrokeWidth(st.width);
-    paint.setStrokeCap(1);
-    paint.setStrokeJoin(1);
-    paint.setColor(Skia.Color('black'));
-    if (st.tool === 'erase') paint.setBlendMode(BlendMode.Clear);
-    canvas.drawPath(toPath(st.points), paint);
-  }
-  return surface.makeImageSnapshot().encodeToBase64(ImageFormat.PNG, 100);
 }
 
 const styles = StyleSheet.create({
@@ -212,4 +201,5 @@ const styles = StyleSheet.create({
   tools: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   tool: { flex: 1, height: 52, borderRadius: 14, borderWidth: 1, borderColor: colors.borderStrong, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
   toolText: { fontFamily: fonts.semibold, fontSize: 15 },
+  hint: { fontFamily: fonts.body, fontSize: 13, color: colors.subtle },
 });
