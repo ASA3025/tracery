@@ -90,9 +90,24 @@ const nextMonth = () => {
   return d.toISOString();
 };
 
-async function refreshFromServer(devFallback: () => Promise<{ account: Partial<Account> }>) {
-  const res = purchasesEnabled ? await api.syncPurchases() : await devFallback();
-  useStore.getState().updateAccount(res.account);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * After a real purchase the server learns about it from RevenueCat (sync, or the
+ * webhook a few seconds later). Keep asking until the plan or credits change,
+ * so the user sees what they paid for without reopening the app.
+ */
+async function refreshFromServer(devFallback: () => Promise<{ account: Partial<Account> }>, changed: (a: Partial<Account>) => boolean) {
+  if (!purchasesEnabled) {
+    useStore.getState().updateAccount((await devFallback()).account);
+    return;
+  }
+  for (let i = 0; i < 6; i++) {
+    const res = await api.syncPurchases();
+    useStore.getState().updateAccount(res.account);
+    if (changed(res.account)) return;
+    await sleep(2000);
+  }
 }
 
 export async function subscribe(planId: PlanId) {
@@ -110,7 +125,7 @@ export async function subscribe(planId: PlanId) {
     return;
   }
   if (purchasesEnabled) await buy(plan.productId);
-  await refreshFromServer(() => devGrant({ plan: planId }));
+  await refreshFromServer(() => devGrant({ plan: planId }), (a) => a.plan === planId);
 }
 
 export async function buyTopUp() {
@@ -119,8 +134,9 @@ export async function buyTopUp() {
     simulateLocally((a) => ({ creditsLeft: a.creditsLeft + TOP_UP.stencils, creditsTotal: a.creditsTotal + TOP_UP.stencils }));
     return;
   }
+  const before = useStore.getState().account.creditsLeft;
   if (purchasesEnabled) await buy(TOP_UP.productId);
-  await refreshFromServer(() => devGrant({ topUp: true }));
+  await refreshFromServer(() => devGrant({ topUp: true }), (a) => (a.creditsLeft ?? 0) > before);
 }
 
 export async function restore() {
