@@ -16,6 +16,8 @@ export type User = {
   apple_sub: string | null;
   google_sub: string | null;
   email: string | null;
+  /** Verified email from the last Apple/Google sign-in (not unique; used to recognise testers). */
+  identity_email: string | null;
   password_hash: string | null;
   reset_code_hash: string | null;
   reset_expires: string | null;
@@ -92,7 +94,7 @@ export function getDb(): DatabaseSync {
   `);
   // Columns added after launch: add them to databases created before they existed.
   const cols = new Set((db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map((c) => c.name));
-  for (const name of ['email', 'password_hash', 'reset_code_hash', 'reset_expires']) {
+  for (const name of ['email', 'password_hash', 'reset_code_hash', 'reset_expires', 'identity_email']) {
     if (!cols.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} TEXT`);
   }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email)');

@@ -55,7 +55,7 @@ export function createApp(deps: AppDeps = {}) {
     } catch {
       return c.json({ error: 'Apple sign-in could not be verified' }, 401);
     }
-    return session(c, claimWaitlist(linkIdentity({ apple_sub: id.sub }, installId, fullName ?? null), id.email));
+    return session(c, claimWaitlist(rememberEmail(linkIdentity({ apple_sub: id.sub }, installId, fullName ?? null), id.email), id.email));
   });
 
   app.post('/v1/auth/google', async (c) => {
@@ -66,7 +66,7 @@ export function createApp(deps: AppDeps = {}) {
     } catch (e) {
       return c.json({ error: (e as Error).message }, 401);
     }
-    return session(c, claimWaitlist(linkIdentity({ google_sub: id.sub }, installId, null), id.email));
+    return session(c, claimWaitlist(rememberEmail(linkIdentity({ google_sub: id.sub }, installId, null), id.email), id.email));
   });
 
   // ---------- email + password ----------
@@ -148,6 +148,10 @@ export function createApp(deps: AppDeps = {}) {
     failures.delete(email);
     return session(c, updated);
   });
+
+  /** Keeps the verified Apple/Google email on the account (lets TESTER_EMAILS recognise it). */
+  const rememberEmail = (user: User, email: string | null) =>
+    email && user.identity_email !== email ? users.update(user.id, { identity_email: email }) : user;
 
   /** Existing account for this identity wins; otherwise the guest account on this phone is upgraded. */
   function linkIdentity(identity: { apple_sub?: string; google_sub?: string }, installId: string | undefined, name: string | null): User {
