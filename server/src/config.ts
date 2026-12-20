@@ -42,6 +42,12 @@ export const config = {
   /** Emails that joined the website waitlist (comma or newline separated). Each gets a one-off bonus of free AI stencils. */
   waitlistEmails: new Set((env.WAITLIST_EMAILS ?? '').split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean)),
   waitlistBonus: Number(env.WAITLIST_BONUS ?? 5),
+  /**
+   * Owner/tester accounts with unlimited, clean AI stencils (for testing and filming). Server-side only:
+   * matched against the account's email or the verified email from Apple/Google sign-in, or its user id.
+   */
+  testerEmails: new Set((env.TESTER_EMAILS ?? '').split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean)),
+  testerUserIds: new Set((env.TESTER_USER_IDS ?? '').split(/[\s,;]+/).map((e) => e.trim()).filter(Boolean)),
   /** Lets the app simulate purchases before RevenueCat exists. Never enable in production. */
   devPurchases: bool(env.DEV_PURCHASES),
   maxUploadBytes: 15 * 1024 * 1024,

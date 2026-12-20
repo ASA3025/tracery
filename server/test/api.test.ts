@@ -225,3 +225,38 @@ test('waitlist emails get their bonus free stencils once, even after deleting th
     config.waitlistEmails.delete('fan@example.com');
   }
 });
+
+test('tester accounts (TESTER_EMAILS / TESTER_USER_IDS) get unlimited clean stencils; others stay on 3 free', async () => {
+  const { config } = await import('../src/config.js');
+  config.testerEmails.add('owner@example.com');
+  try {
+    const up = await postJson('/v1/auth/email/signup', { email: 'Owner@Example.com', password: 'hunter2hunter2', installId: 'install-tester-1' });
+    const t = (await up.json()) as { token: string; account: Record<string, any> };
+    assert.ok(t.account.plan, 'tester shows as unlocked in the app');
+    assert.ok(t.account.creditsLeft > 1000);
+    for (let i = 0; i < config.freeAiStencils + 3; i++) {
+      const s = await makeStencil(t.token);
+      assert.equal(s.status, 200);
+      assert.equal(s.body.watermarked, false);
+      assert.ok(s.body.cleanPng);
+    }
+    const me = (await (await app.request('/v1/me', { headers: { Authorization: `Bearer ${t.token}` } })).json()) as any;
+    assert.ok(me.account.creditsLeft > 1000);
+
+    // A normal account is unchanged.
+    const g = await guest('install-not-tester');
+    assert.equal(g.account.plan, null);
+    for (let i = 0; i < config.freeAiStencils; i++) assert.equal((await makeStencil(g.token)).status, 200);
+    assert.equal((await makeStencil(g.token)).status, 402);
+
+    // A tester by user id.
+    config.testerUserIds.add(g.account.userId);
+    const unlocked = await makeStencil(g.token);
+    assert.equal(unlocked.status, 200);
+    assert.equal(unlocked.body.watermarked, false);
+    config.testerUserIds.delete(g.account.userId);
+    assert.equal((await makeStencil(g.token)).status, 402);
+  } finally {
+    config.testerEmails.delete('owner@example.com');
+  }
+});
