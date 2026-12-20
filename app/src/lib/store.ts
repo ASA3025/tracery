@@ -13,6 +13,13 @@ type State = {
   settings: Settings;
   stencils: Stencil[];
   collections: Collection[];
+  /** Backed-up stencils deleted on this phone, still to be deleted from the backup. */
+  deletedIds: string[];
+  collectionsRev: number;
+  collectionsSyncedRev: number;
+  collectionsRemoteAt: number;
+  /** Account whose backup this phone's library was last synced with. */
+  libraryOwner: string | null;
   addCollection: (name: string) => string;
   renameCollection: (id: string, name: string) => void;
   deleteCollection: (id: string) => void;
@@ -24,7 +31,21 @@ type State = {
   updateStencil: (id: string, patch: Partial<Stencil>) => void;
   removeStencil: (id: string) => void;
   signOut: () => void;
+  /** Sync only: record what was backed up, without counting it as a change. */
+  markSynced: (id: string, patch: Pick<Stencil, 'syncedRev' | 'syncedFiles' | 'remoteUpdatedAt'>) => void;
+  /** Sync only: add or replace a stencil restored from the backup. */
+  importStencil: (s: Stencil) => void;
+  /** Sync only: drop a stencil deleted on another phone (no tombstone). */
+  dropStencil: (id: string) => void;
+  forgetDeleted: (id: string) => void;
+  setCollectionsFromBackup: (collections: Collection[], remoteAt: number) => void;
+  markCollectionsSynced: (rev: number, remoteAt: number) => void;
+  setLibraryOwner: (userId: string | null) => void;
+  /** Removes every stencil and collection from this phone (after signing out). */
+  clearLibrary: () => void;
 };
+
+const bump = (s: Stencil): Stencil => ({ ...s, rev: (s.rev ?? 1) + 1 });
 
 export const emptyAccount: Account = {
   userId: null,
@@ -61,43 +82,84 @@ export const useStore = create<State>()(
       settings: defaultSettings,
       stencils: [],
       collections: [],
+      deletedIds: [],
+      collectionsRev: 0,
+      collectionsSyncedRev: 0,
+      collectionsRemoteAt: 0,
+      libraryOwner: null,
       addCollection: (name) => {
         const id = newId();
-        set({ collections: [...get().collections, { id, name: name.trim() }] });
+        set({ collections: [...get().collections, { id, name: name.trim() }], collectionsRev: get().collectionsRev + 1 });
         return id;
       },
       renameCollection: (id, name) =>
-        set({ collections: get().collections.map((c) => (c.id === id ? { ...c, name: name.trim() } : c)) }),
+        set({ collections: get().collections.map((c) => (c.id === id ? { ...c, name: name.trim() } : c)), collectionsRev: get().collectionsRev + 1 }),
       deleteCollection: (id) =>
         set({
           collections: get().collections.filter((c) => c.id !== id),
-          stencils: get().stencils.map((s) => (s.collections?.includes(id) ? { ...s, collections: s.collections.filter((c) => c !== id) } : s)),
+          collectionsRev: get().collectionsRev + 1,
+          stencils: get().stencils.map((s) => (s.collections?.includes(id) ? bump({ ...s, collections: s.collections.filter((c) => c !== id) }) : s)),
         }),
       toggleInCollection: (stencilId, collectionId) =>
         set({
           stencils: get().stencils.map((s) => {
             if (s.id !== stencilId) return s;
             const cur = s.collections ?? [];
-            return { ...s, collections: cur.includes(collectionId) ? cur.filter((c) => c !== collectionId) : [...cur, collectionId] };
+            return bump({ ...s, collections: cur.includes(collectionId) ? cur.filter((c) => c !== collectionId) : [...cur, collectionId] });
           }),
         }),
       setOnboarded: (onboarded) => set({ onboarded }),
       updateAccount: (patch) => set({ account: { ...get().account, ...patch } }),
       updateSettings: (patch) => set({ settings: { ...get().settings, ...patch } }),
-      addStencil: (s) => set({ stencils: [s, ...get().stencils] }),
+      addStencil: (s) => set({ stencils: [{ ...s, rev: 1, syncedRev: undefined, syncedFiles: undefined, remoteUpdatedAt: undefined }, ...get().stencils] }),
       updateStencil: (id, patch) =>
-        set({ stencils: get().stencils.map((s) => (s.id === id ? { ...s, ...patch } : s)) }),
+        set({ stencils: get().stencils.map((s) => (s.id === id ? bump({ ...s, ...patch }) : s)) }),
       removeStencil: (id) => {
+        const gone = get().stencils.find((s) => s.id === id);
+        deleteStencilFiles(id);
+        set({
+          stencils: get().stencils.filter((s) => s.id !== id),
+          // Only stencils that reached the backup need deleting there.
+          deletedIds: gone?.syncedRev !== undefined ? [...get().deletedIds, id] : get().deletedIds,
+        });
+      },
+      signOut: () => set({ account: emptyAccount, onboarded: false }),
+      markSynced: (id, patch) => set({ stencils: get().stencils.map((s) => (s.id === id ? { ...s, ...patch } : s)) }),
+      importStencil: (stencil) => {
+        const rest = get().stencils.filter((s) => s.id !== stencil.id);
+        // Newest first, like the rest of the library.
+        set({ stencils: [...rest, stencil].sort((a, b) => b.createdAt - a.createdAt) });
+      },
+      dropStencil: (id) => {
         deleteStencilFiles(id);
         set({ stencils: get().stencils.filter((s) => s.id !== id) });
       },
-      signOut: () => set({ account: emptyAccount, onboarded: false }),
+      forgetDeleted: (id) => set({ deletedIds: get().deletedIds.filter((d) => d !== id) }),
+      setCollectionsFromBackup: (collections, remoteAt) =>
+        set({ collections, collectionsRemoteAt: remoteAt, collectionsSyncedRev: get().collectionsRev }),
+      markCollectionsSynced: (rev, remoteAt) => set({ collectionsSyncedRev: rev, collectionsRemoteAt: remoteAt }),
+      setLibraryOwner: (libraryOwner) => set({ libraryOwner }),
+      clearLibrary: () => {
+        get().stencils.forEach((s) => deleteStencilFiles(s.id));
+        set({ stencils: [], collections: [], deletedIds: [], collectionsRev: 0, collectionsSyncedRev: 0, collectionsRemoteAt: 0, libraryOwner: null });
+      },
     }),
     {
       name: 'tracery-state',
       version: 1,
       storage: createJSONStorage(() => fileStorage),
-      partialize: ({ onboarded, account, settings, stencils, collections }) => ({ onboarded, account, settings, stencils, collections }),
+      partialize: ({ onboarded, account, settings, stencils, collections, deletedIds, collectionsRev, collectionsSyncedRev, collectionsRemoteAt, libraryOwner }) => ({
+        onboarded,
+        account,
+        settings,
+        stencils,
+        collections,
+        deletedIds,
+        collectionsRev,
+        collectionsSyncedRev,
+        collectionsRemoteAt,
+        libraryOwner,
+      }),
       // New settings get their defaults when an older save is loaded.
       merge: (saved, current) => {
         const s = (saved ?? {}) as Partial<State>;

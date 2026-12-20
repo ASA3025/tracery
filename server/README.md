@@ -35,9 +35,10 @@ npm run sample -- --ai-output drawing.png         # clean-up of an AI drawing
 
 | | |
 | --- | --- |
-| `POST /v1/auth/guest` | one account per install (free stencils can't be reset by reinstalling) |
+| `POST /v1/auth/guest` | one account per install (free stencils can't be reset by reinstalling). If the install's account was upgraded to Apple/Google/email, a fresh guest with no free stencils is made instead, unless `resume: true` (expired session) |
 | `POST /v1/auth/apple`, `/v1/auth/google` | verifies the ID token, upgrades the guest account |
 | `GET/PATCH/DELETE /v1/me` | account, name/studio, delete account |
+| `GET /v1/library`, `PUT/DELETE /v1/library/stencils/:id`, `GET/PUT …/:id/files/:name`, `PUT /v1/library/collections` | library backup for signed-in accounts (files on the volume under `<user>/lib/`) |
 | `POST /v1/analyze` | names the subject and spots faces/pets (Portrait mode auto-on) |
 | `POST /v1/stencils` | make a stencil |
 | `POST /v1/stencils/:id/unlock` | clean file after subscribing |

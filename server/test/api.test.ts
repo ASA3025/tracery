@@ -260,3 +260,58 @@ test('tester accounts (TESTER_EMAILS / TESTER_USER_IDS) get unlimited clean sten
     config.testerEmails.delete('owner@example.com');
   }
 });
+
+test('after signing out, "continue without an account" gives a fresh guest, not the signed-in account', async () => {
+  const g = await guest('install-signout-1');
+  const up = (await (await postJson('/v1/auth/email/signup', { email: 'out@example.com', password: 'hunter2hunter2', installId: 'install-signout-1' })).json()) as { account: Record<string, any> };
+  assert.equal(up.account.userId, g.account.userId); // the guest was upgraded
+  // An expired session on the same phone still resumes the real account.
+  const resumed = (await (await postJson('/v1/auth/guest', { installId: 'install-signout-1', resume: true })).json()) as { account: Record<string, any> };
+  assert.equal(resumed.account.userId, up.account.userId);
+  // Signed out, then "Continue without an account": a new guest, with this phone's free trial already used.
+  const fresh = await guest('install-signout-1');
+  assert.notEqual(fresh.account.userId, up.account.userId);
+  assert.equal(fresh.account.freeLeft, 0);
+  assert.equal((await guest('install-signout-1')).account.userId, fresh.account.userId);
+  // Signing in again still finds the real account.
+  const back = (await (await postJson('/v1/auth/email/login', { email: 'out@example.com', password: 'hunter2hunter2' })).json()) as { account: Record<string, any> };
+  assert.equal(back.account.userId, up.account.userId);
+});
+
+test('library backup: signed-in artists can save, list, download and delete stencils', async () => {
+  const g = await guest('install-lib-guest');
+  const auth = (t: string, extra: Record<string, string> = {}) => ({ Authorization: `Bearer ${t}`, ...extra });
+  assert.equal((await app.request('/v1/library', { headers: auth(g.token) })).status, 403);
+
+  const up = (await (await postJson('/v1/auth/email/signup', { email: 'lib@example.com', password: 'hunter2hunter2' })).json()) as { token: string };
+  const t = up.token;
+  const json = (method: string, path: string, body: unknown) =>
+    app.request(path, { method, headers: auth(t, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+
+  assert.equal((await app.request('/v1/library/stencils/abcd1234/files/preview.png', { method: 'PUT', headers: auth(t), body: new Uint8Array([1]) })).status, 404);
+  assert.equal((await json('PUT', '/v1/library/stencils/abcd1234', { meta: { name: 'Rose', files: { previewUri: 'preview.png' } } })).status, 200);
+  const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+  const put = await app.request('/v1/library/stencils/abcd1234/files/preview.png', { method: 'PUT', headers: auth(t), body: png });
+  assert.equal(put.status, 200);
+  assert.equal((await app.request('/v1/library/stencils/abcd1234/files/..%2Fx.png', { method: 'PUT', headers: auth(t), body: png })).status, 400);
+  assert.equal((await json('PUT', '/v1/library/collections', { list: [{ id: 'c1', name: 'Flash' }] })).status, 200);
+
+  const list = (await (await app.request('/v1/library', { headers: auth(t) })).json()) as Record<string, any>;
+  assert.equal(list.stencils.length, 1);
+  assert.equal(list.stencils[0].meta.name, 'Rose');
+  assert.deepEqual(list.stencils[0].files, ['preview.png']);
+  assert.deepEqual(list.collections.list, [{ id: 'c1', name: 'Flash' }]);
+
+  const file = await app.request('/v1/library/stencils/abcd1234/files/preview.png', { headers: auth(t) });
+  assert.equal(file.headers.get('Content-Type'), 'image/png');
+  assert.deepEqual(new Uint8Array(await file.arrayBuffer()), png);
+
+  // Another artist can't see it.
+  const other = (await (await postJson('/v1/auth/email/signup', { email: 'other@example.com', password: 'hunter2hunter2' })).json()) as { token: string };
+  assert.equal((await app.request('/v1/library/stencils/abcd1234/files/preview.png', { headers: auth(other.token) })).status, 404);
+
+  assert.equal((await app.request('/v1/library/stencils/abcd1234', { method: 'DELETE', headers: auth(t) })).status, 200);
+  const after = (await (await app.request('/v1/library', { headers: auth(t) })).json()) as Record<string, any>;
+  assert.equal(after.stencils[0].deleted, true);
+  assert.equal((await app.request('/v1/library/stencils/abcd1234/files/preview.png', { headers: auth(t) })).status, 404);
+});

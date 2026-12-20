@@ -87,6 +87,20 @@ export function getDb(): DatabaseSync {
       user_id TEXT NOT NULL,
       claimed_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS library (
+      user_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      meta TEXT NOT NULL,
+      files TEXT NOT NULL DEFAULT '[]',
+      deleted INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS library_collections (
+      user_id TEXT PRIMARY KEY,
+      data TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS webhook_events (
       id TEXT PRIMARY KEY,
       received_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -131,7 +145,68 @@ export const users = {
     }
     return users.get(id)!;
   },
-  delete: (id: string) => getDb().prepare('DELETE FROM users WHERE id = ?').run(id),
+  delete: (id: string) => {
+    const d = getDb();
+    d.prepare('DELETE FROM library WHERE user_id = ?').run(id);
+    d.prepare('DELETE FROM library_collections WHERE user_id = ?').run(id);
+    d.prepare('DELETE FROM users WHERE id = ?').run(id);
+  },
+  /** Gives this phone back to a plain guest account (after the artist signed out of their real one). */
+  detachInstall: (id: string) => getDb().prepare('UPDATE users SET install_id = NULL WHERE id = ?').run(id),
+};
+
+/** Has the artist signed in with Apple, Google or email (not just a guest on one phone)? */
+export const hasIdentity = (u: User) => Boolean(u.apple_sub || u.google_sub || u.email);
+
+export type LibraryRow = { id: string; meta: string; files: string; deleted: number; updated_at: number };
+
+/**
+ * The artist's library backup: one row per stencil (the app's own JSON, minus local file paths)
+ * plus the names of the files stored for it. Deleted stencils stay as tombstones so other
+ * phones learn about the delete.
+ */
+export const library = {
+  list: (userId: string) =>
+    getDb().prepare('SELECT id, meta, files, deleted, updated_at FROM library WHERE user_id = ? ORDER BY updated_at').all(userId) as LibraryRow[],
+  get: (userId: string, id: string) =>
+    getDb().prepare('SELECT id, meta, files, deleted, updated_at FROM library WHERE user_id = ? AND id = ?').get(userId, id) as LibraryRow | undefined,
+  count: (userId: string) =>
+    Number((getDb().prepare('SELECT COUNT(*) AS n FROM library WHERE user_id = ? AND deleted = 0').get(userId) as { n: number }).n),
+  /** Saves the stencil's details; returns the new updated time. */
+  put(userId: string, id: string, meta: string): number {
+    const now = Date.now();
+    getDb()
+      .prepare(
+        `INSERT INTO library (user_id, id, meta, files, deleted, updated_at) VALUES (?, ?, ?, '[]', 0, ?)
+         ON CONFLICT (user_id, id) DO UPDATE SET meta = excluded.meta, deleted = 0, updated_at = excluded.updated_at`,
+      )
+      .run(userId, id, meta, now);
+    return now;
+  },
+  setFiles(userId: string, id: string, files: string[]): number {
+    const now = Date.now();
+    getDb().prepare('UPDATE library SET files = ?, updated_at = ? WHERE user_id = ? AND id = ?').run(JSON.stringify(files), now, userId, id);
+    return now;
+  },
+  remove(userId: string, id: string): number {
+    const now = Date.now();
+    getDb()
+      .prepare(
+        `INSERT INTO library (user_id, id, meta, files, deleted, updated_at) VALUES (?, ?, '{}', '[]', 1, ?)
+         ON CONFLICT (user_id, id) DO UPDATE SET meta = '{}', files = '[]', deleted = 1, updated_at = excluded.updated_at`,
+      )
+      .run(userId, id, now);
+    return now;
+  },
+  collections: (userId: string) =>
+    getDb().prepare('SELECT data, updated_at FROM library_collections WHERE user_id = ?').get(userId) as { data: string; updated_at: number } | undefined,
+  putCollections(userId: string, data: string): number {
+    const now = Date.now();
+    getDb()
+      .prepare('INSERT INTO library_collections (user_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at')
+      .run(userId, data, now);
+    return now;
+  },
 };
 
 /**
