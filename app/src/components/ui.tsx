@@ -5,7 +5,6 @@ import {
   ActivityIndicator,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -14,6 +13,8 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
+// Gesture-handler's ScrollView so in-page gestures (like the before/after slider) and scrolling cooperate.
+import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, fonts, radius } from '@/lib/theme';
