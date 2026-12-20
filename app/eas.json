@@ -18,7 +18,8 @@
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_API_URL": "https://api-production-b198560d.up.railway.app",
-        "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "16981891750-lueosfrtgklt0ddr9f8asejrr0i5bo8a.apps.googleusercontent.com"
+        "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "16981891750-lueosfrtgklt0ddr9f8asejrr0i5bo8a.apps.googleusercontent.com",
+        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "appl_lQWoDNsvgjrzRzyPlofBuOJyUeu"
       }
     }
   },
