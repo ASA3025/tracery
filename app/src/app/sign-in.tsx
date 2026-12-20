@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, Linking, Platform, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Screen, T, TopBar } from '@/components/ui';
 import { appleSignInAvailable, continueAsGuest, emailSignInAvailable, googleSignInAvailable, signInWithApple, signInWithGoogle } from '@/lib/auth';
@@ -65,10 +65,10 @@ export default function SignIn() {
         </View>
       </View>
       <View style={{ gap: 8 }}>
-        <T.Display accessibilityRole="header">Your stencils, on every phone</T.Display>
+        <T.Display accessibilityRole="header">Keep your stencils safe</T.Display>
         <T.Body>
           {canSignIn
-            ? `Sign in to save your library and pick up on ${Platform.OS === 'android' ? 'Android or iPhone' : 'iPhone or Android'}.`
+            ? 'Sign in to back up your library and get it back on a new phone.'
             : 'Start without an account. Your free stencils and library are kept on this phone.'}
         </T.Body>
       </View>
