@@ -82,16 +82,14 @@ export function stencilPrompt(opts: StencilOptions): string {
       'If the subject is flat graphic art such as lettering, a logo, a mandala or a geometric pattern, copy its lines exactly as solid lines, keep its solid dots as solid dots, and do not add any dotted lines.',
       'Otherwise use two kinds of line.',
       'SOLID lines: thin, crisp and even in weight, for the outer contour, every main feature edge, and important inner detail such as eyes, lips, hair or fur flow strands, markings and folds.',
-      'DOTTED lines: fine rows of small, evenly spaced, clearly separated round dots that map out the shading for the artist, like the contour lines on a map.',
-      'Draw the dotted lines as a full shading map, the way top realism stencil artists do, not just along edges:',
-      '(1) outline every shadow shape and every dark marking or patch, and trace the borders between light, mid and dark tones;',
-      '(2) add more dotted contour lines inside each shaded area, running parallel to each other and following the curve of the form, closer together where the photo gets darker, so the spacing of the dotted lines shows how the shading builds up (inside petals, leaves, wings, folds and muscles);',
+      'DOTTED lines: a light shading guide only, like a clean outline stencil, never stippling. Use single rows of small, clearly separated round dots with generous gaps between them.',
+      'Draw one dotted line along the border of each main shadow shape (and each dark marking or patch), so the artist knows where the shading goes. Do not fill shadow areas with dots: no parallel rows of dots, no dot texture, no clusters. The inside of every shadow stays white paper.',
       opts.portrait
-        ? '(3) on faces, wrap flowing dotted contours around the forms: across the forehead, around the eye sockets and under the brows, down the cheeks and under the cheekbones, along the sides of the nose, around the mouth and under the lower lip, along the jaw and the neck shadow; in hair, beards and fur, run dotted lines between the solid strands in the darker parts, in the direction of growth.'
-        : '(3) across large tonal areas, add dotted flow lines that follow the form, and across fur or hair in the direction it grows.',
-      'Every dotted line stays inside the subject’s outline: none in the background.',
-      'Dark or black parts of the subject (black wings, black fur, dark clothing, shadows) stay white paper, mapped with dotted lines: never fill them and never shade them grey.',
-      'Every area that would be shaded in the finished tattoo should be bounded and crossed by dotted lines. Leave the brightest highlights empty. Never use dotted lines for something that should be a solid outline.',
+        ? 'On faces, mark only the key shadow borders with a single dotted line each: eye sockets, the shadow side of the nose, under the cheekbones, under the lower lip and the jaw or neck shadow.'
+        : 'Keep dotted lines few: only where a shadow shape is not already described by solid lines.',
+      'Every dotted line stays inside the subject’s outline: none in the background. Dotted lines must never touch or crowd each other; nowhere should dots be dense enough to read as a dark patch.',
+      'Dark or black parts of the subject (black wings, black fur, dark clothing, shadows) stay white paper with only their border marked: never fill them and never shade them grey.',
+      'The result should look clearly lighter and cleaner than a hatched, shaded stencil: mostly solid linework on open white paper.',
       'Only draw lines for edges, markings and tones that are actually visible in the photo: do not add texture, patterns, scales, veins or decoration that is not there.',
     );
   }
