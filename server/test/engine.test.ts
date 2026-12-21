@@ -225,7 +225,9 @@ test('portrait prompts ask for the same gaze and tone-following shading; portrai
   const outline = stencilPrompt({ style: 'outline', weight: 'Fine', portrait: true, detail: 'detailed' });
   const shaded = stencilPrompt({ style: 'shaded', weight: 'Fine', portrait: true, detail: 'detailed' });
   for (const p of [outline, shaded]) assert.ok(/same direction as in the photo/.test(p));
-  assert.ok(/contour lines/.test(outline) && /eye sockets/.test(outline));
+  // Outline is a light guide: shadow borders only, never filled with dots (arun, 21 Dec).
+  assert.ok(/border of each main shadow shape/.test(outline) && /eye sockets/.test(outline));
+  assert.ok(/Do not fill shadow areas with dots/.test(outline) && !/full shading map/.test(outline));
   assert.ok(/follow how dark the photo is/.test(shaded) && /cross-hatching/.test(shaded));
   assert.ok(!/bold rows/.test(outline));
 });
