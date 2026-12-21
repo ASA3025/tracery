@@ -3,7 +3,7 @@
  * Place it (drag, pinch, twist), wrap it round a limb, bend it to fit,
  * and measure the skin so the preview shows the real printed size.
  */
-import { BlendMode, Canvas, Circle, Group, Image as SkImageView, Line, Picture, Skia, useCanvasRef, useImage } from '@shopify/react-native-skia';
+import { BlendMode, Canvas, Circle, Group, Image as SkImageView, Line, Picture, Skia, useCanvasRef } from '@shopify/react-native-skia';
 import * as ImagePicker from 'expo-image-picker';
 import { File, Paths } from 'expo-file-system';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
@@ -20,6 +20,7 @@ import { formatLength } from '@/lib/print';
 import { bakeBend, drawBent, encode, INKS, loadImage } from '@/lib/render';
 import { preparePhoto } from '@/lib/stencils';
 import { useStencil, useStore } from '@/lib/store';
+import { useLocalImage } from '@/lib/useLocalImage';
 import { colors, fonts } from '@/lib/theme';
 import type { Ink } from '@/lib/types';
 import { bendPoint, flatBend, GRID, isFlat, wrapPoint, type Bend, type Pt } from '@/lib/warp';
@@ -36,8 +37,8 @@ export default function SkinPreview() {
   const settings = useStore((st) => st.settings);
   const updateStencil = useStore((st) => st.updateStencil);
   const addStencil = useStore((st) => st.addStencil);
-  const art = useImage(s ? (s.cleanUri ?? s.previewUri) : null);
-  const photo = useImage(s?.skinPhotoUri ?? null);
+  const art = useLocalImage(s ? (s.cleanUri ?? s.previewUri) : null);
+  const photo = useLocalImage(s?.skinPhotoUri ?? null);
   const canvasRef = useCanvasRef();
 
   const [box, setBox] = useState({ w: 0, h: 0 });

@@ -1,4 +1,4 @@
-import { BlendColor, Canvas, Group, Image as SkImageView, ImageFormat, Morphology, Path, useImage, type SkImage } from '@shopify/react-native-skia';
+import { BlendColor, Canvas, Group, Image as SkImageView, ImageFormat, Morphology, Path, type SkImage } from '@shopify/react-native-skia';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -9,8 +9,9 @@ import { Icon } from '@/components/Icon';
 import { Button, IconButton, Screen, Segmented, TopBar } from '@/components/ui';
 import { writeBase64 } from '@/lib/files';
 import { useStencil, useStore } from '@/lib/store';
+import { useLocalImage } from '@/lib/useLocalImage';
 import { colors, fonts } from '@/lib/theme';
-import { applyEdits, boldPx, brushArea, toPath, type Stroke, type Tool } from '@/lib/touchup';
+import { applyEdits, boldGrow, brushArea, toPath, type Stroke, type Tool } from '@/lib/touchup';
 
 /** Line weight change without making a new stencil: −1 thinner … +2 bolder. */
 type Weight = '-1' | '0' | '1' | '2';
@@ -40,14 +41,25 @@ const TOOLS: { tool: Tool; label: string; size: string }[] = [
   { tool: 'bold', label: 'Bold', size: 'Brush' },
 ];
 
+/** What the strength number means for each tool. */
+const STRENGTH_HINT: Record<Tool, (v: number) => string> = {
+  erase: (v) => (v >= 100 ? '100% · removes lines' : `${v}% · fades lines`),
+  pen: (v) => (v >= 100 ? '100% · solid line' : `${v}% · lighter line`),
+  bold: (v) => `${v}% per pass`,
+};
+
 export default function TouchUp() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const s = useStencil(id);
   const updateStencil = useStore((st) => st.updateStencil);
-  const image = useImage(s ? (s.cleanUri ?? s.previewUri) : null);
+  const image = useLocalImage(s ? (s.cleanUri ?? s.previewUri) : null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [tool, setTool] = useState<Tool>('erase');
   const [size, setSize] = useState(18);
+  // Strength per tool, in %. Bold starts at a gentle pass (paint again to go bolder).
+  const [strengths, setStrengths] = useState<Record<Tool, number>>({ erase: 100, pen: 100, bold: 35 });
+  const strength = strengths[tool];
+  const setStrength = (v: number) => setStrengths((all) => ({ ...all, [tool]: v }));
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   // Pinch zoom and where the zoomed picture has been moved to (screen px from centred).
   const [view, setView] = useState({ zoom: 1, ox: 0, oy: 0 });
@@ -80,7 +92,7 @@ export default function TouchUp() {
     runOnJS: true,
     onBegin: (e) => {
       if (!fit) return;
-      current.current = { tool, width: size / fit.scale, points: [toImage(e.x, e.y)] };
+      current.current = { tool, width: size / fit.scale, points: [toImage(e.x, e.y)], strength: strength / 100 };
       setLive({ ...current.current });
     },
     onUpdate: (e) => {
@@ -171,7 +183,7 @@ export default function TouchUp() {
                     <Group clip={brushArea(live)}>
                       <SkImageView image={baked} x={0} y={0} width={image.width()} height={image.height()}>
                         <BlendColor color={colors.line} mode="srcIn" />
-                        <Morphology operator="dilate" radius={boldPx(image.width())} />
+                        <Morphology operator="dilate" radius={boldGrow(image.width(), live.strength)} />
                       </SkImageView>
                     </Group>
                     <Path path={toPath(live.points)} style="stroke" strokeWidth={live.width} strokeCap="round" strokeJoin="round" color={colors.accent} opacity={0.18} />
@@ -184,7 +196,8 @@ export default function TouchUp() {
                     strokeCap="round"
                     strokeJoin="round"
                     color={colors.line}
-                    blendMode={live.tool === 'erase' ? 'clear' : 'srcOver'}
+                    opacity={live.strength ?? 1}
+                    blendMode={live.tool === 'erase' ? 'dstOut' : 'srcOver'}
                   />
                 ) : null}
               </Group>
@@ -201,6 +214,11 @@ export default function TouchUp() {
           <Text style={styles.sizeValue}>{size} px</Text>
         </View>
         <Slider value={size} min={4} max={48} onChange={setSize} label={`${TOOLS.find((t) => t.tool === tool)!.size} size`} />
+        <View style={styles.sizeRow}>
+          <Text style={styles.sizeLabel}>Strength</Text>
+          <Text style={styles.sizeValue}>{STRENGTH_HINT[tool](strength)}</Text>
+        </View>
+        <Slider value={strength} min={10} max={100} onChange={setStrength} label={`${TOOLS.find((t) => t.tool === tool)!.size} strength`} />
         <View style={styles.tools}>
           {TOOLS.map(({ tool: t, label }) => {
             const on = tool === t;

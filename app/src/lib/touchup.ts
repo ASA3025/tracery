@@ -6,7 +6,14 @@
 import { BlendMode, ClipOp, Skia, StrokeCap, StrokeJoin, type SkCanvas, type SkImage, type SkPath } from '@shopify/react-native-skia';
 
 export type Tool = 'erase' | 'pen' | 'bold';
-export type Stroke = { tool: Tool; width: number; points: { x: number; y: number }[] };
+/**
+ * `strength` is 0–1 (missing = full). Erase: how much of the line is lifted
+ * (part-way leaves it fainter). Draw: how dark the new line is. Bold: how much
+ * thicker one pass makes the lines.
+ */
+export type Stroke = { tool: Tool; width: number; points: { x: number; y: number }[]; strength?: number };
+
+export const strengthOf = (st: Pick<Stroke, 'strength'>) => Math.max(0.05, Math.min(1, st.strength ?? 1));
 
 /**
  * How far one pass of the Bold brush grows lines on each side, in whole image
@@ -14,6 +21,9 @@ export type Stroke = { tool: Tool; width: number; points: { x: number; y: number
  * into solid black quickly, so bolder comes from painting again.
  */
 export const boldPx = (imageWidth: number) => Math.max(1, Math.round(imageWidth / 1400));
+
+/** Growth for one Bold pass: full strength is 3 steps, the 1/3 default matches the old brush. */
+export const boldGrow = (imageWidth: number, strength = 1 / 3) => Math.max(1, Math.round(boldPx(imageWidth) * 3 * strength));
 
 export const toPath = (pts: Stroke['points']): SkPath => {
   const p = Skia.PathBuilder.Make();
@@ -32,6 +42,7 @@ const strokePaint = (st: Stroke) => {
   paint.setStrokeCap(1);
   paint.setStrokeJoin(1);
   paint.setColor(Skia.Color('black'));
+  paint.setAlphaf(strengthOf(st));
   return paint;
 };
 
@@ -63,17 +74,17 @@ export function applyEdits(image: SkImage, strokes: Stroke[], grow: number): SkI
   const base = Skia.Paint();
   if (grow) base.setImageFilter(grow > 0 ? Skia.ImageFilter.MakeDilate(grow, grow, null) : Skia.ImageFilter.MakeErode(-grow, -grow, null));
   canvas.drawImage(image, 0, 0, base);
-  const bold = boldPx(w);
   for (const st of strokes) {
     if (st.tool === 'bold') {
       // The brush thickens what is there now, including lines drawn earlier.
       surface.flush();
       const now = surface.makeImageSnapshot();
-      drawBoldPass(canvas, now.makeNonTextureImage() ?? now, st, bold);
+      drawBoldPass(canvas, now.makeNonTextureImage() ?? now, st, boldGrow(w, st.strength));
       continue;
     }
     const paint = strokePaint(st);
-    if (st.tool === 'erase') paint.setBlendMode(BlendMode.Clear);
+    // DstOut lifts the line by the paint's alpha: full strength clears it, less leaves it fainter.
+    if (st.tool === 'erase') paint.setBlendMode(BlendMode.DstOut);
     canvas.drawPath(toPath(st.points), paint);
   }
   surface.flush();
