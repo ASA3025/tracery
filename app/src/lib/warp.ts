@@ -57,24 +57,48 @@ export function bendPoint(b: Bend, u: number, v: number): Pt {
   return { x: 0.5 + (u - 0.5) * squeeze + o.x, y: v + o.y };
 }
 
-/** Preview-only wrap round a limb. curve 0 = flat, 1 = half way round. */
-export function wrapPoint(p: Pt, curve: number): Pt {
+/**
+ * How the stencil wraps round a limb in the skin preview.
+ * `curve` 0 = flat, 1 = the design reaches most of the way round.
+ * `angle` (radians, in the stencil's own frame) is the direction ACROSS the
+ * limb: 0 when the limb runs straight up and down the stencil.
+ * `aspect` is the stencil's height / width, so the wrap is round in real space.
+ */
+export type Wrap = { curve: number; angle?: number; aspect?: number };
+
+/**
+ * Seen from the front, a design wrapped round a cylinder keeps its true size
+ * along the middle of the limb and squeezes in towards the sides as the skin
+ * turns away. Lengths along the limb don't change.
+ */
+export function wrapPoint(p: Pt, wrap: Wrap | number): Pt {
+  const { curve, angle = 0, aspect = 1 } = typeof wrap === 'number' ? { curve: wrap } : wrap;
   if (curve < 1e-3) return p;
-  const span = curve * Math.PI * 0.9; // total angle covered by the stencil's width
-  const a = (p.x - 0.5) * span;
-  const x = 0.5 + Math.sin(a) / (2 * Math.sin(span / 2));
-  return { x, y: p.y };
+  // Centred, in width units for both axes.
+  const X = p.x - 0.5;
+  const Y = (p.y - 0.5) * aspect;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const across = X * c + Y * s;
+  const along = -X * s + Y * c;
+  // Half the design's extent across the limb sets the limb radius for this curve.
+  const half = 0.5 * Math.abs(c) + 0.5 * aspect * Math.abs(s);
+  const span = curve * Math.PI * 0.9; // angle round the limb covered by the whole design
+  const r = half / (span / 2);
+  const wrapped = r * Math.sin(across / r);
+  const nx = wrapped * c - along * s;
+  const ny = wrapped * s + along * c;
+  return { x: 0.5 + nx, y: 0.5 + ny / aspect };
 }
 
 /** Triangle mesh of the bent stencil, for drawing with Skia vertices. */
-export function bendMesh(b: Bend, steps = 24, curve = 0) {
+export function bendMesh(b: Bend, steps = 24, wrap: Wrap | number = 0) {
   const pos: Pt[] = [];
   const uv: Pt[] = [];
   for (let j = 0; j <= steps; j++) {
     for (let i = 0; i <= steps; i++) {
       const u = i / steps;
       const v = j / steps;
-      pos.push(wrapPoint(bendPoint(b, u, v), curve));
+      pos.push(wrapPoint(bendPoint(b, u, v), wrap));
       uv.push({ x: u, y: v });
     }
   }
