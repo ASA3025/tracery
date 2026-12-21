@@ -23,7 +23,7 @@ import { useStencil, useStore } from '@/lib/store';
 import { useLocalImage } from '@/lib/useLocalImage';
 import { colors, fonts } from '@/lib/theme';
 import type { Ink } from '@/lib/types';
-import { bendPoint, flatBend, GRID, isFlat, wrapPoint, type Bend, type Pt } from '@/lib/warp';
+import { bendPoint, flatBend, GRID, isFlat, limbRadius, wrapPoint, type Bend, type Pt } from '@/lib/warp';
 
 type Mode = 'place' | 'bend' | 'measure';
 type Place = { x: number; y: number; scale: number; rot: number };
@@ -76,12 +76,17 @@ export default function SkinPreview() {
   // The wrap squeezes across the limb, which runs at `limb` on screen whatever way the stencil is turned.
   const wrap = { curve: curve / 100, angle: (limb * Math.PI) / 180 - p.rot, aspect: baseW ? baseH / baseW : 1 };
   const handleAt = (i: number, j: number) => toScreen(wrapPoint(bendPoint(bend, i / (GRID - 1), j / (GRID - 1)), wrap));
-  /** A line along the limb through the stencil, shown while wrapping. */
-  const limbLine = (() => {
+  /** Guide lines while wrapping: the middle of the limb and its two sides (match those to the arm's edges). */
+  const limbLines = (() => {
     const len = Math.max(box.w, box.h);
     const a = (limb * Math.PI) / 180;
     const d = { x: Math.sin(a) * len, y: -Math.cos(a) * len };
-    return [{ x: p.x - d.x, y: p.y - d.y }, { x: p.x + d.x, y: p.y + d.y }] as const;
+    const side = { x: Math.cos(a), y: Math.sin(a) };
+    const R = limbRadius(wrap) * baseW * p.scale;
+    return [0, -R, R].filter(Number.isFinite).map((o) => {
+      const c = { x: p.x + side.x * o, y: p.y + side.y * o };
+      return [{ x: c.x - d.x, y: c.y - d.y }, { x: c.x + d.x, y: c.y + d.y }] as const;
+    });
   })();
 
   const picture = useMemo(() => {
@@ -254,7 +259,11 @@ export default function SkinPreview() {
                   </Group>
                 ) : null}
                 {mode === 'place' && curve > 0 ? (
-                  <Line p1={limbLine[0]} p2={limbLine[1]} color="rgba(255,255,255,0.55)" strokeWidth={2} />
+                  <Group>
+                    {limbLines.map(([a, b], k) => (
+                      <Line key={k} p1={a} p2={b} color={k ? 'rgba(255,216,77,0.8)' : 'rgba(255,255,255,0.5)'} strokeWidth={2} />
+                    ))}
+                  </Group>
                 ) : null}
                 {mode === 'bend'
                   ? Array.from({ length: GRID * GRID }, (_, k) => {
@@ -299,14 +308,14 @@ export default function SkinPreview() {
               </View>
               <View style={styles.rowBetween}>
                 <T.Label>Wrap round limb</T.Label>
-                <T.Small>{curve === 0 ? 'Flat' : `${curve}%`} · preview only</T.Small>
+                <T.Small>{curve === 0 ? 'Flat · preview only' : 'Yellow lines = edges of the arm'}</T.Small>
               </View>
               <Slider value={curve} min={0} max={100} onChange={setCurve} label="Wrap round limb" />
               {curve > 0 ? (
                 <>
                   <View style={styles.rowBetween}>
                     <T.Label>Limb direction</T.Label>
-                    <T.Small>Line the white line up with the arm</T.Small>
+                    <T.Small>Turn until the lines run along the arm</T.Small>
                   </View>
                   <Slider value={limb} min={-90} max={90} onChange={setLimb} label="Limb direction" />
                 </>

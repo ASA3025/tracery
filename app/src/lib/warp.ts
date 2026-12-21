@@ -72,33 +72,63 @@ export type Wrap = { curve: number; angle?: number; aspect?: number };
  * turns away. Lengths along the limb don't change.
  */
 export function wrapPoint(p: Pt, wrap: Wrap | number): Pt {
+  return wrapAt(p, wrap).pt;
+}
+
+const norm = (wrap: Wrap | number) => {
   const { curve, angle = 0, aspect = 1 } = typeof wrap === 'number' ? { curve: wrap } : wrap;
-  if (curve < 1e-3) return p;
+  return { curve, angle, aspect };
+};
+
+/**
+ * The limb's radius in stencil-width units. The slider goes from flat (huge
+ * radius) to a thin limb the design reaches all the way round, so a design
+ * wider than the arm visibly runs round the sides and out of sight.
+ */
+export function limbRadius(wrap: Wrap | number): number {
+  const { curve, angle, aspect } = norm(wrap);
+  if (curve < 1e-3) return Infinity;
+  const half = 0.5 * Math.abs(Math.cos(angle)) + 0.5 * aspect * Math.abs(Math.sin(angle));
+  const span = curve * Math.PI * 1.9; // angle round the limb covered by the whole design
+  return half / (span / 2);
+}
+
+/**
+ * Where a stencil point lands once wrapped, and how visible it is: 1 facing
+ * the camera, fading as the skin turns away at the sides, 0 round the back.
+ */
+export function wrapAt(p: Pt, wrap: Wrap | number): { pt: Pt; seen: number } {
+  const { curve, angle, aspect } = norm(wrap);
+  if (curve < 1e-3) return { pt: p, seen: 1 };
   // Centred, in width units for both axes.
   const X = p.x - 0.5;
   const Y = (p.y - 0.5) * aspect;
   const c = Math.cos(angle), s = Math.sin(angle);
   const across = X * c + Y * s;
   const along = -X * s + Y * c;
-  // Half the design's extent across the limb sets the limb radius for this curve.
-  const half = 0.5 * Math.abs(c) + 0.5 * aspect * Math.abs(s);
-  const span = curve * Math.PI * 0.9; // angle round the limb covered by the whole design
-  const r = half / (span / 2);
-  const wrapped = r * Math.sin(across / r);
+  const r = limbRadius(wrap);
+  const t = across / r; // angle round the limb
+  const wrapped = r * Math.sin(t);
+  const facing = Math.cos(t);
+  // Full strength on the front, fading steadily as the skin turns away.
+  const seen = Math.max(0, Math.min(1, facing / 0.6));
   const nx = wrapped * c - along * s;
   const ny = wrapped * s + along * c;
-  return { x: 0.5 + nx, y: 0.5 + ny / aspect };
+  return { pt: { x: 0.5 + nx, y: 0.5 + ny / aspect }, seen: seen * seen * (3 - 2 * seen) };
 }
 
 /** Triangle mesh of the bent stencil, for drawing with Skia vertices. */
 export function bendMesh(b: Bend, steps = 24, wrap: Wrap | number = 0) {
   const pos: Pt[] = [];
   const uv: Pt[] = [];
+  const seen: number[] = [];
   for (let j = 0; j <= steps; j++) {
     for (let i = 0; i <= steps; i++) {
       const u = i / steps;
       const v = j / steps;
-      pos.push(wrapPoint(bendPoint(b, u, v), wrap));
+      const w = wrapAt(bendPoint(b, u, v), wrap);
+      pos.push(w.pt);
+      seen.push(w.seen);
       uv.push({ x: u, y: v });
     }
   }
@@ -115,5 +145,5 @@ export function bendMesh(b: Bend, steps = 24, wrap: Wrap | number = 0) {
     minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
     minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
   }
-  return { pos, uv, indices, bounds: { x: minX, y: minY, w: maxX - minX, h: maxY - minY } };
+  return { pos, uv, seen, indices, bounds: { x: minX, y: minY, w: maxX - minX, h: maxY - minY } };
 }
