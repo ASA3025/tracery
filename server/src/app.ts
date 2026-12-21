@@ -308,15 +308,58 @@ export function createApp(deps: AppDeps = {}) {
     }
   });
 
-  app.post('/v1/stencils', upload, async (c) => {
-    let user = c.get('user');
+  /**
+   * Stencil jobs by the app's request id, so a stencil keeps being made when the artist leaves the app
+   * mid-way (iOS cuts the connection) and the app can collect it afterwards, without paying twice.
+   * Kept in memory for JOB_TTL; a server restart forgets them (the app then says it couldn't finish).
+   */
+  type JobResult = { status: 200 | 402 | 429 | 503; body: Record<string, unknown> };
+  const jobs = new Map<string, { promise: Promise<JobResult>; result?: JobResult; at: number }>();
+  const JOB_TTL = 2 * 60 * 60_000;
+  const jobKey = (userId: string, requestId: string) => `${userId}:${requestId}`;
+  const validRequestId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(v);
+  const sweepJobs = () => {
     const now = Date.now();
-    const hits = (recent.get(user.id) ?? []).filter((t) => now - t < 60_000);
-    if (hits.length >= config.rateLimitPerMinute) return c.json({ error: 'Slow down a little and try again in a minute' }, 429);
-    recent.set(user.id, [...hits, now]);
+    for (const [k, j] of jobs) if (now - j.at > JOB_TTL) jobs.delete(k);
+  };
 
+  /** A stencil job started earlier with this request id: 200 + the stencil when done, 202 while it runs. */
+  app.get('/v1/stencils/jobs/:requestId', async (c) => {
+    const job = jobs.get(jobKey(c.get('user').id, c.req.param('requestId')));
+    if (!job) return c.json({ error: 'We couldn’t find that stencil. Try again. Nothing was charged.', code: 'job_not_found' }, 404);
+    if (!job.result) return c.json({ pending: true }, 202);
+    return c.json(job.result.body, job.result.status);
+  });
+
+  app.post('/v1/stencils', upload, async (c) => {
     const read = await readPhoto(c);
     if (read instanceof Response) return read;
+    const requestId = validRequestId(read.form.requestId) ? read.form.requestId : null;
+    const key = requestId ? jobKey(c.get('user').id, requestId) : null;
+    // The same request sent again (the app retrying after a dropped connection): same job, charged once.
+    const existing = key ? jobs.get(key) : undefined;
+    if (existing) {
+      const r = await existing.promise;
+      return c.json(r.body, r.status);
+    }
+    sweepJobs();
+    const promise = runStencilJob(c.get('user'), read);
+    if (key) {
+      const job: { promise: Promise<JobResult>; result?: JobResult; at: number } = { promise, at: Date.now() };
+      jobs.set(key, job);
+      void promise.then((r) => { job.result = r; }, () => { jobs.delete(key); });
+    }
+    const r = await promise;
+    return c.json(r.body, r.status);
+  });
+
+  async function runStencilJob(startUser: User, read: { photo: Buffer; form: Record<string, string | File> }): Promise<JobResult> {
+    let user = startUser;
+    const now = Date.now();
+    const hits = (recent.get(user.id) ?? []).filter((t) => now - t < 60_000);
+    if (hits.length >= config.rateLimitPerMinute) return { status: 429, body: { error: 'Slow down a little and try again in a minute' } };
+    recent.set(user.id, [...hits, now]);
+
     const style: StencilStyle = read.form.style === 'shaded' ? 'shaded' : 'outline';
     const weight: LineWeight = read.form.weight === 'Fine' || read.form.weight === 'Bold' ? read.form.weight : 'Medium';
     const portrait = read.form.portrait === 'true';
@@ -325,15 +368,15 @@ export function createApp(deps: AppDeps = {}) {
     // Only AI drawings are shown to artists. The old tracer fallback looked bad on busy photos,
     // so when the AI can't be used we say so plainly instead of selling a worse stencil.
     if (!canUseAi(user)) {
-      return c.json(
-        {
+      return {
+        status: 402,
+        body: {
           error: isSubscribed(user)
             ? 'You have used this month’s AI stencils. Top up to keep going.'
             : 'You have used your free AI stencils. Pick a plan to keep going.',
           code: 'no_credits',
         },
-        402,
-      );
+      };
     }
     const opts = { style, weight, portrait, detail };
     let result = await makeStencilImage(read.photo, opts, true, draw);
@@ -343,11 +386,13 @@ export function createApp(deps: AppDeps = {}) {
     }
     if (result.engine !== 'ai') {
       log('ai failed twice', { user: user.id, reason: result.fallbackReason });
-      return c.json(
-        { error: 'Our AI couldn’t draw this photo just now. Nothing was charged. Try again, or use a photo with a plainer background.', code: 'ai_failed' },
-        503,
-      );
+      return {
+        status: 503,
+        body: { error: 'Our AI couldn’t draw this photo just now. Nothing was charged. Try again, or use a photo with a plainer background.', code: 'ai_failed' },
+      };
     }
+    // Re-read the account: credits may have changed while the AI was drawing.
+    user = users.get(user.id) ?? user;
     user = chargeAi(user);
     if (result.drawings) log('ai stencil', { user: user.id, drawings: result.drawings });
 
@@ -356,17 +401,20 @@ export function createApp(deps: AppDeps = {}) {
     await storage.put(user.id, id, result.png);
 
     const clean = isSubscribed(user);
-    return c.json({
-      id,
-      engine: result.engine,
-      watermarked: !clean,
-      previewPng: (clean ? result.png : await watermark(result.png)).toString('base64'),
-      cleanPng: clean ? result.png.toString('base64') : null,
-      width: result.width,
-      height: result.height,
-      account: publicAccount(user),
-    });
-  });
+    return {
+      status: 200,
+      body: {
+        id,
+        engine: result.engine,
+        watermarked: !clean,
+        previewPng: (clean ? result.png : await watermark(result.png)).toString('base64'),
+        cleanPng: clean ? result.png.toString('base64') : null,
+        width: result.width,
+        height: result.height,
+        account: publicAccount(user),
+      },
+    };
+  }
 
   /** Clean file for a stencil made while on the free trial, once the artist subscribes. */
   app.post('/v1/stencils/:id/unlock', async (c) => {

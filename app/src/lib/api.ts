@@ -74,8 +74,10 @@ export const api = {
     form.append('image', photoPart(photoUri));
     return request<PhotoAnalysis>('/v1/analyze', { method: 'POST', body: form });
   },
-  createStencil: (photoUri: string, opts: { style: StencilStyle; weight: LineWeight; portrait: boolean; detail?: Detail }) => {
+  /** `requestId` lets the server finish the job if the connection drops, and send it again without charging twice. */
+  createStencil: (photoUri: string, opts: { style: StencilStyle; weight: LineWeight; portrait: boolean; detail?: Detail }, requestId?: string) => {
     const form = new FormData();
+    if (requestId) form.append('requestId', requestId);
     form.append('image', photoPart(photoUri));
     form.append('style', opts.style);
     form.append('weight', opts.weight);

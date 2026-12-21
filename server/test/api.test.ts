@@ -315,3 +315,29 @@ test('library backup: signed-in artists can save, list, download and delete sten
   assert.equal(after.stencils[0].deleted, true);
   assert.equal((await app.request('/v1/library/stencils/abcd1234/files/preview.png', { headers: auth(t) })).status, 404);
 });
+
+test('stencil jobs: the same request id is made and charged once, and can be collected later', async () => {
+  const { token } = await guest('install-jobs-1');
+  const auth = { Authorization: `Bearer ${token}` };
+  const first = await makeStencil(token, { requestId: 'req_abcdef123' });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.account.freeLeft, 2);
+  // The app lost the connection and sends it again: same stencil, no second charge or AI call.
+  const calls = aiCalls;
+  const again = await makeStencil(token, { requestId: 'req_abcdef123' });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.id, first.body.id);
+  assert.equal(aiCalls, calls);
+  const me = await app.request('/v1/me', { headers: auth });
+  assert.equal(((await me.json()) as any).account.freeLeft, 2);
+  // Or it collects the finished job.
+  const job = await app.request('/v1/stencils/jobs/req_abcdef123', { headers: auth });
+  assert.equal(job.status, 200);
+  assert.equal(((await job.json()) as any).id, first.body.id);
+  const unknown = await app.request('/v1/stencils/jobs/req_unknown999', { headers: auth });
+  assert.equal(unknown.status, 404);
+  // Another account can't see it.
+  const other = await guest('install-jobs-2');
+  const theirs = await app.request('/v1/stencils/jobs/req_abcdef123', { headers: { Authorization: `Bearer ${other.token}` } });
+  assert.equal(theirs.status, 404);
+});

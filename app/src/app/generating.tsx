@@ -7,7 +7,7 @@ import { Icon } from '@/components/Icon';
 import { Button, Card, Screen, T, TopBar } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { useDraft } from '@/lib/draft';
-import { makeStencil } from '@/lib/stencils';
+import { makeStencil, StillWorking } from '@/lib/stencils';
 import { useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 
@@ -61,6 +61,10 @@ export default function Generating() {
           ]);
           return;
         }
+        if (e instanceof StillWorking) {
+          Alert.alert('Still working on it', e.message, [{ text: 'OK', onPress: () => router.replace('/(tabs)') }]);
+          return;
+        }
         Alert.alert('That one didn’t work', e.message, [{ text: 'OK', onPress: () => router.back() }]);
       });
     return () => {
@@ -77,7 +81,7 @@ export default function Generating() {
 
   return (
     <Screen
-      footer={<T.Small style={{ textAlign: 'center' }}>Every photo works, portraits too. If something goes wrong, you aren&apos;t charged.</T.Small>}
+      footer={<T.Small style={{ textAlign: 'center' }}>Every photo works, portraits too. You can leave the app: your stencil keeps going and lands in your Library. If something goes wrong, you aren&apos;t charged.</T.Small>}
     >
       <TopBar
         left={<View />}
