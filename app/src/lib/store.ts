@@ -2,9 +2,21 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { config } from './config';
-import { deleteStencilFiles, fileStorage } from './files';
+import { deleteStencilFiles, fileStorage, relocate } from './files';
 import { newId } from './id';
-import type { Account, Collection, Settings, Stencil } from './types';
+import { STENCIL_FILE_FIELDS, type Account, type Collection, type Settings, type Stencil } from './types';
+
+/** The stencil with its file URIs pointed at this install's Documents folder. */
+function relocateStencil(st: Stencil): Stencil {
+  const out = { ...st } as Stencil;
+  for (const f of STENCIL_FILE_FIELDS) if (out[f]) (out as Record<string, unknown>)[f] = relocate(out[f]);
+  if (out.syncedFiles) {
+    const synced = { ...out.syncedFiles };
+    for (const f of STENCIL_FILE_FIELDS) if (synced[f]) synced[f] = relocate(synced[f]);
+    out.syncedFiles = synced;
+  }
+  return out;
+}
 
 type State = {
   hydrated: boolean;
@@ -163,7 +175,9 @@ export const useStore = create<State>()(
       // New settings get their defaults when an older save is loaded.
       merge: (saved, current) => {
         const s = (saved ?? {}) as Partial<State>;
-        return { ...current, ...s, settings: { ...current.settings, ...(s.settings ?? {}) } };
+        // After an app update iOS moves the app's folder: point saved files at the new one.
+        const stencils = s.stencils?.map(relocateStencil);
+        return { ...current, ...s, ...(stencils ? { stencils } : {}), settings: { ...current.settings, ...(s.settings ?? {}) } };
       },
     },
   ),

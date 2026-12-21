@@ -2,6 +2,8 @@ import { Skia, type SkImage } from '@shopify/react-native-skia';
 import { File } from 'expo-file-system';
 import { useEffect, useState } from 'react';
 
+import { relocate } from './files';
+
 /**
  * Loads a stencil file from this phone into Skia.
  *
@@ -18,7 +20,7 @@ export function useLocalImage(uri: string | null | undefined): SkImage | null {
     if (!uri) return;
     (async () => {
       try {
-        const path = uri.split('?')[0];
+        const path = relocate(uri).split('?')[0];
         const bytes = path.startsWith('file:') ? await new File(path).bytes() : new Uint8Array(await (await fetch(uri)).arrayBuffer());
         const img = Skia.Image.MakeImageFromEncoded(Skia.Data.fromBytes(bytes));
         if (live) setLoaded({ uri, image: img });
