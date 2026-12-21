@@ -7,7 +7,7 @@ import { BlendMode, ImageFormat, Skia, TileMode, VertexMode, FilterMode, MipmapM
 
 import { readBase64 } from './files';
 import type { Ink } from './types';
-import { bendMesh, type Bend } from './warp';
+import { bendMesh, type Bend, type Wrap } from './warp';
 
 export const INKS: Record<Ink, { name: string; hex: string }> = {
   black: { name: 'Black', hex: '#000000' },
@@ -83,8 +83,8 @@ export const encode = (img: SkImage, format: 'png' | 'jpg') =>
   format === 'png' ? img.encodeToBase64(ImageFormat.PNG, 100) : img.encodeToBase64(ImageFormat.JPEG, 95);
 
 /** Draws the stencil bent by `bend` (and wrapped by `curve`) to fill a w×h box. Returns the box the art fills. */
-export function drawBent(canvas: SkCanvas, img: SkImage, bend: Bend, x: number, y: number, w: number, h: number, paint = Skia.Paint(), curve = 0) {
-  const m = bendMesh(bend, 28, curve);
+export function drawBent(canvas: SkCanvas, img: SkImage, bend: Bend, x: number, y: number, w: number, h: number, paint = Skia.Paint(), wrap: Wrap | number = 0) {
+  const m = bendMesh(bend, 28, wrap);
   const positions = m.pos.map((p) => ({ x: x + p.x * w, y: y + p.y * h }));
   const tex = m.uv.map((p) => ({ x: p.x * img.width(), y: p.y * img.height() }));
   const verts = Skia.MakeVertices(VertexMode.Triangles, positions, tex, undefined, m.indices);

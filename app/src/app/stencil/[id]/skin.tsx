@@ -45,6 +45,7 @@ export default function SkinPreview() {
   const [mode, setMode] = useState<Mode>('place');
   const [place, setPlace] = useState<Place | null>(null);
   const [curve, setCurve] = useState(0); // 0–100, preview only
+  const [limb, setLimb] = useState(0); // which way the limb runs on screen, degrees clockwise from straight up
   const [taper, setTaper] = useState(0); // −100–100
   const [handles, setHandles] = useState<Pt[]>(flatBend().handles);
   const [ink, setInk] = useState<Ink>('purple'); // thermal stencils transfer purple
@@ -72,7 +73,16 @@ export default function SkinPreview() {
     const c = Math.cos(-p.rot), sn = Math.sin(-p.rot);
     return { x: (dx * c - dy * sn) / (baseW * p.scale), y: (dx * sn + dy * c) / (baseH * p.scale) };
   };
-  const handleAt = (i: number, j: number) => toScreen(wrapPoint(bendPoint(bend, i / (GRID - 1), j / (GRID - 1)), curve / 100));
+  // The wrap squeezes across the limb, which runs at `limb` on screen whatever way the stencil is turned.
+  const wrap = { curve: curve / 100, angle: (limb * Math.PI) / 180 - p.rot, aspect: baseW ? baseH / baseW : 1 };
+  const handleAt = (i: number, j: number) => toScreen(wrapPoint(bendPoint(bend, i / (GRID - 1), j / (GRID - 1)), wrap));
+  /** A line along the limb through the stencil, shown while wrapping. */
+  const limbLine = (() => {
+    const len = Math.max(box.w, box.h);
+    const a = (limb * Math.PI) / 180;
+    const d = { x: Math.sin(a) * len, y: -Math.cos(a) * len };
+    return [{ x: p.x - d.x, y: p.y - d.y }, { x: p.x + d.x, y: p.y + d.y }] as const;
+  })();
 
   const picture = useMemo(() => {
     if (!art || !baseW) return null;
@@ -82,9 +92,10 @@ export default function SkinPreview() {
     paint.setColorFilter(Skia.ColorFilter.MakeBlend(Skia.Color(INKS[ink].hex), BlendMode.SrcIn));
     paint.setAlphaf(0.88);
     paint.setBlendMode(BlendMode.Multiply);
-    drawBent(canvas, art, bend, -baseW / 2, -baseH / 2, baseW, baseH, paint, curve / 100);
+    drawBent(canvas, art, bend, -baseW / 2, -baseH / 2, baseW, baseH, paint, { curve: curve / 100, angle: wrap.angle, aspect: wrap.aspect });
     return rec.finishRecordingAsPicture();
-  }, [art, bend, baseW, baseH, curve, ink]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [art, bend, baseW, baseH, curve, ink, wrap.angle]);
 
   // ---------- gestures ----------
   const pan = usePanGesture({
@@ -242,6 +253,9 @@ export default function SkinPreview() {
                     <Picture picture={picture} />
                   </Group>
                 ) : null}
+                {mode === 'place' && curve > 0 ? (
+                  <Line p1={limbLine[0]} p2={limbLine[1]} color="rgba(255,255,255,0.55)" strokeWidth={2} />
+                ) : null}
                 {mode === 'bend'
                   ? Array.from({ length: GRID * GRID }, (_, k) => {
                       const h = handleAt(k % GRID, Math.floor(k / GRID));
@@ -288,6 +302,15 @@ export default function SkinPreview() {
                 <T.Small>{curve === 0 ? 'Flat' : `${curve}%`} · preview only</T.Small>
               </View>
               <Slider value={curve} min={0} max={100} onChange={setCurve} label="Wrap round limb" />
+              {curve > 0 ? (
+                <>
+                  <View style={styles.rowBetween}>
+                    <T.Label>Limb direction</T.Label>
+                    <T.Small>Line the white line up with the arm</T.Small>
+                  </View>
+                  <Slider value={limb} min={-90} max={90} onChange={setLimb} label="Limb direction" />
+                </>
+              ) : null}
             </>
           ) : null}
           {mode === 'bend' ? (

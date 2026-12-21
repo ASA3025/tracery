@@ -58,10 +58,20 @@ test('bend passes through dragged handles', () => {
   assert.ok(Math.abs(p.x - (2 / 3 + 0.1)) < 1e-9 && Math.abs(p.y - (1 / 3 - 0.05)) < 1e-9);
 });
 
-test('wrap keeps edges and compresses towards them', () => {
-  assert.ok(Math.abs(wrapPoint({ x: 0, y: 0 }, 0.8).x) < 1e-9);
-  assert.ok(Math.abs(wrapPoint({ x: 1, y: 0 }, 0.8).x - 1) < 1e-9);
-  assert.ok(wrapPoint({ x: 0.9, y: 0 }, 0.8).x > 0.9);
+test('wrap keeps the middle true size and squeezes in towards the sides', () => {
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+  // Edges move inwards, the centre stays put, lengths along the limb are kept.
+  assert.ok(wrapPoint({ x: 0, y: 0.2 }, 0.8).x > 0.05);
+  assert.ok(wrapPoint({ x: 1, y: 0.2 }, 0.8).x < 0.95);
+  assert.ok(near(wrapPoint({ x: 0.5, y: 0.2 }, 0.8).x, 0.5));
+  assert.ok(near(wrapPoint({ x: 0, y: 0.2 }, 0.8).y, 0.2));
+  // Near the middle the scale is ~1; towards the edge it is squeezed more.
+  const mid = wrapPoint({ x: 0.51, y: 0.5 }, 0.8).x - 0.5;
+  const edge = wrapPoint({ x: 1, y: 0.5 }, 0.8).x - wrapPoint({ x: 0.99, y: 0.5 }, 0.8).x;
+  assert.ok(mid > 0.0099 && edge < mid * 0.7);
+  // Limb running across the stencil (angle 90°): the squeeze is vertical instead.
+  const side = wrapPoint({ x: 0, y: 0 }, { curve: 0.8, angle: Math.PI / 2, aspect: 1 });
+  assert.ok(near(side.x, 0) && side.y > 0.05);
   const m = bendMesh(flatBend(), 8);
   assert.equal(m.pos.length, 81);
   assert.equal(m.indices.length, 8 * 8 * 6);
