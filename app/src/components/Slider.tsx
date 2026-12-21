@@ -1,5 +1,5 @@
 /** Small dependency-free slider (RN core has none). */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PanResponder, StyleSheet, View } from 'react-native';
 
 import { colors } from '@/lib/theme';
@@ -7,10 +7,17 @@ import { colors } from '@/lib/theme';
 export default function Slider({ value, min, max, onChange, label }: { value: number; min: number; max: number; onChange: (v: number) => void; label: string }) {
   const [width, setWidth] = useState(0);
   const w = useRef(0);
+  // The pan handlers are made once, so they read the latest props through a ref
+  // (otherwise they keep calling the first render's onChange, min and max).
+  const latest = useRef({ onChange, min, max });
+  useEffect(() => {
+    latest.current = { onChange, min, max };
+  });
   const set = (x: number) => {
     if (!w.current) return;
+    const { onChange: change, min: lo, max: hi } = latest.current;
     const t = Math.max(0, Math.min(1, x / w.current));
-    onChange(Math.round(min + t * (max - min)));
+    change(Math.round(lo + t * (hi - lo)));
   };
   const responder = useRef(
     PanResponder.create({
