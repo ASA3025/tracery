@@ -7,6 +7,22 @@ const root = () => {
   return dir;
 };
 
+/**
+ * iOS gives the app a new data folder path (…/Application/<new id>/Documents)
+ * after an update or reinstall, so file URIs saved by an older build point at
+ * a folder that no longer exists. Re-point anything under …/Documents/ at
+ * today's Documents folder. Keeps any `?v=` cache-buster.
+ */
+export function relocate(uri: string): string;
+export function relocate(uri: string | null | undefined): string | null | undefined;
+export function relocate(uri: string | null | undefined) {
+  if (!uri || !uri.startsWith('file:')) return uri;
+  const m = /\/Documents\/(.+)$/.exec(uri);
+  if (!m) return uri;
+  const docs = Paths.document.uri.endsWith('/') ? Paths.document.uri : `${Paths.document.uri}/`;
+  return docs + m[1];
+}
+
 export const stencilDir = (id: string) => {
   const dir = new Directory(root(), id);
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
@@ -25,12 +41,12 @@ export function writeBase64(id: string, name: string, base64: string): string {
 export async function copyInto(id: string, name: string, fromUri: string): Promise<string> {
   const target = new File(stencilDir(id), name);
   if (target.exists) target.delete();
-  new File(fromUri.split('?')[0]).copySync(target);
+  new File(relocate(fromUri).split('?')[0]).copySync(target);
   return target.uri;
 }
 
 export async function readBase64(uri: string): Promise<string> {
-  const bytes = await new File(uri.split('?')[0]).bytes();
+  const bytes = await new File(relocate(uri).split('?')[0]).bytes();
   return bytesToBase64(bytes);
 }
 
