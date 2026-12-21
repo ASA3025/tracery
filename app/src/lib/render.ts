@@ -7,7 +7,7 @@ import { BlendMode, ImageFormat, Skia, TileMode, VertexMode, FilterMode, MipmapM
 
 import { readBase64 } from './files';
 import type { Ink } from './types';
-import { bendMesh, type Bend, type Wrap } from './warp';
+import { bendMesh, limbRadius, type Bend, type Wrap } from './warp';
 
 export const INKS: Record<Ink, { name: string; hex: string }> = {
   black: { name: 'Black', hex: '#000000' },
@@ -87,9 +87,41 @@ export function drawBent(canvas: SkCanvas, img: SkImage, bend: Bend, x: number, 
   const m = bendMesh(bend, 28, wrap);
   const positions = m.pos.map((p) => ({ x: x + p.x * w, y: y + p.y * h }));
   const tex = m.uv.map((p) => ({ x: p.x * img.width(), y: p.y * img.height() }));
-  const verts = Skia.MakeVertices(VertexMode.Triangles, positions, tex, undefined, m.indices);
+  const r = limbRadius(wrap);
+  // Wrapped: leave out the parts round the back of the limb (they'd fold over the front).
+  const indices = Number.isFinite(r) ? m.indices.filter((_, k, all) => {
+    const t = k - (k % 3);
+    return m.seen[all[t]] > 0 || m.seen[all[t + 1]] > 0 || m.seen[all[t + 2]] > 0;
+  }) : m.indices;
+  const verts = Skia.MakeVertices(VertexMode.Triangles, positions, tex, undefined, indices);
   paint.setShader(img.makeShaderOptions(TileMode.Decal, TileMode.Decal, FilterMode.Linear, MipmapMode.None));
-  canvas.drawVertices(verts, BlendMode.SrcOver, paint);
+  if (!Number.isFinite(r)) {
+    canvas.drawVertices(verts, BlendMode.SrcOver, paint);
+    return;
+  }
+  // Fade the lines as the skin turns away towards the sides of the limb.
+  const { angle = 0 } = typeof wrap === 'number' ? {} : wrap;
+  const dir = { x: Math.cos(angle), y: Math.sin(angle) };
+  const R = r * w;
+  const cx = x + w / 2, cy = y + h / 2;
+  const stops = Array.from({ length: 21 }, (_, i) => i / 20);
+  const colors = stops.map((t) => {
+    const d = t * 2 - 1;
+    const seen = Math.max(0, Math.min(1, Math.sqrt(Math.max(0, 1 - d * d)) / 0.6));
+    return Skia.Color(`rgba(0,0,0,${(seen * seen * (3 - 2 * seen)).toFixed(3)})`);
+  });
+  const mask = Skia.Paint();
+  mask.setBlendMode(BlendMode.DstIn);
+  mask.setShader(Skia.Shader.MakeLinearGradient({ x: cx - dir.x * R, y: cy - dir.y * R }, { x: cx + dir.x * R, y: cy + dir.y * R }, colors, stops, TileMode.Clamp));
+  const pad = Math.max(w, h) * 2;
+  // The caller's paint (ink colour, opacity, blend) applies when the faded layer is put down.
+  const lines = Skia.Paint();
+  lines.setAntiAlias(true);
+  lines.setShader(img.makeShaderOptions(TileMode.Decal, TileMode.Decal, FilterMode.Linear, MipmapMode.None));
+  canvas.saveLayer(paint);
+  canvas.drawVertices(verts, BlendMode.SrcOver, lines);
+  canvas.drawRect(Skia.XYWHRect(x - pad, y - pad, w + pad * 2, h + pad * 2), mask);
+  canvas.restore();
 }
 
 /** Bakes a bend into a new black-on-transparent PNG (base64), sized to the bent outline. */
