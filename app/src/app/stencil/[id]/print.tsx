@@ -103,6 +103,18 @@ export default function PrintScreen() {
         <Text style={styles.sizeTag}>
           {formatLength(width, units)} × {formatLength(height, units)}
         </Text>
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityLabel="Mirror for transfer"
+          accessibilityState={{ checked: mirror }}
+          onPress={() => setMirror(!mirror)}
+          style={[styles.mirrorTag, mirror && styles.mirrorTagOn]}
+        >
+          <Text style={[styles.mirrorText, mirror && styles.mirrorTextOn]}>
+            {mirror ? '⇋ Mirrored, so it reads right on skin · Tap to undo' : 'Not mirrored · Tap to mirror'}
+          </Text>
+        </Pressable>
+        {printer === 'thermal' ? <T.Small style={{ textAlign: 'center' }}>Black here because thermal printers use heat, not ink. It comes out purple on stencil paper.</T.Small> : null}
       </View>
 
       <Card>
@@ -160,7 +172,7 @@ export default function PrintScreen() {
         <View style={styles.rowBetween}>
           <View style={{ flex: 1 }}>
             <T.Label>Mirror for transfer</T.Label>
-            <T.Small>Flip it so it reads the right way on skin</T.Small>
+            <T.Small>Flips the print so words and faces read the right way once it&apos;s on skin. Do a test print: most thermal printers already flip it for you.</T.Small>
           </View>
           <Toggle label="Mirror for transfer" value={mirror} onChange={setMirror} />
         </View>
@@ -186,6 +198,10 @@ const styles = StyleSheet.create({
   stage: { alignItems: 'center', paddingVertical: 14, backgroundColor: colors.surface, borderRadius: 20, borderWidth: 1, borderColor: colors.border, gap: 10 },
   sheet: { backgroundColor: colors.white, borderRadius: 3, overflow: 'hidden' },
   sheetLabel: { position: 'absolute', right: 4, bottom: 3, fontFamily: fonts.semibold, fontSize: 9, color: colors.faint },
+  mirrorTag: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: colors.borderStrong },
+  mirrorTagOn: { borderColor: colors.accentSoft, backgroundColor: colors.surfaceAlt },
+  mirrorText: { fontFamily: fonts.medium, fontSize: 12, color: colors.boneDim },
+  mirrorTextOn: { color: colors.accentSoft },
   sizeTag: { fontFamily: fonts.semibold, fontSize: 13, color: colors.accentSoft },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },

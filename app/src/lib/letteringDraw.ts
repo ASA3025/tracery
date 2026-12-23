@@ -54,7 +54,7 @@ export function buildLettering(tf: SkTypeface, spec: Omit<LetteringSpec, 'font'>
   const descent = m.descent;
   const lineH = (ascent + descent) * LINE_GAP;
   let missing = false;
-  const lines = letteringLines(spec.text).map((text, i) => {
+  const rows = letteringLines(spec.text).map((text) => {
     let ids = font.getGlyphIDs(text);
     const chars = Array.from(text);
     let kept = chars;
@@ -64,11 +64,16 @@ export function buildLettering(tf: SkTypeface, spec: Omit<LetteringSpec, 'font'>
       ids = ids.filter((g) => g !== 0);
     }
     const advances = font.getGlyphWidths(ids);
+    const total = advances.reduce((sum, a) => sum + a, 0) + spec.spacing * BASE * Math.max(0, advances.length - 1);
+    return { ids, kept, advances, total };
+  });
+  // Every line bends round the same centre (the longest line sets the arch), so a short
+  // second line sits inside the first like a banner instead of curling up on its own.
+  const warp = arcWarp(Math.max(0, ...rows.map((r) => r.total)), spec.arc, ascent);
+  const lines = rows.map(({ ids, kept, advances }, i) => {
     const places = placeLine(advances, spec.spacing * BASE, 0);
     const dy = i * lineH;
-    const total = advances.reduce((sum, a) => sum + a, 0) + spec.spacing * BASE * Math.max(0, advances.length - 1);
-    const warp = arcWarp(total, spec.arc, ascent);
-    if (!warp) return { ids, places, dy, path: null, box: glyphBounds(places, advances, ascent, descent, BASE * 0.3, dy) };
+    if (!warp || !ids.length) return { ids, places, dy, path: null, box: glyphBounds(places, advances, ascent, descent, BASE * 0.3, dy) };
     // Arched: the whole line's outlines are bent onto the arc, so script letters stay joined.
     const glyphs = kept.map((ch, k) => Skia.Path.MakeFromText(ch, places[k].x, 0, font)).filter((g): g is SkPath => !!g);
     const path = bendPaths(glyphs, warp, dy);
@@ -184,7 +189,7 @@ export async function renderLetteringPng(spec: LetteringSpec): Promise<{ png: st
   const tf = await loadLetteringFont(spec.font);
   if (!tf) throw new Error('Could not load that font');
   const built = buildLettering(tf, spec);
-  if (!built) throw new Error('Type some lettering first');
+  if (!built) throw new Error("This font can't draw any of those characters. Try another font.");
   const b = built.bounds;
   const k = Math.min(EXPORT_PX / BASE, MAX_PX / Math.max(b.width, b.height));
   const w = Math.ceil(b.width * k);

@@ -30,13 +30,28 @@ export const stencilDir = (id: string) => {
 };
 
 export function writeBase64(id: string, name: string, base64: string): string {
-  const file = new File(stencilDir(id), name);
+  const dir = stencilDir(id);
+  // Each save gets its own file name (clean-1734960000000.png). Rewriting the same file and
+  // busting caches with ?v= left iOS showing the old picture after a Touch up save.
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  const file = new File(dir, `${base}-${Date.now()}${ext}`);
   if (file.exists) file.delete();
   file.create();
   file.write(base64, { encoding: 'base64' });
-  // Bust image caches when a file is rewritten (touch-up saves over the clean file).
-  return `${file.uri}?v=${Date.now()}`;
+  for (const old of dir.list()) {
+    if (old instanceof File && old.name !== file.name && isVersionOf(old.name, base, ext)) old.delete();
+  }
+  return file.uri;
 }
+
+/** "clean.png" and "clean-123.png" are versions of "clean.png"; "clean-bent.png" is not. */
+export const isVersionOf = (fileName: string, base: string, ext: string) => {
+  if (fileName === `${base}${ext}`) return true;
+  if (!fileName.startsWith(`${base}-`) || !fileName.endsWith(ext)) return false;
+  return /^\d+$/.test(fileName.slice(base.length + 1, fileName.length - ext.length));
+};
 
 export async function copyInto(id: string, name: string, fromUri: string): Promise<string> {
   const target = new File(stencilDir(id), name);
