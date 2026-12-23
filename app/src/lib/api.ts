@@ -60,8 +60,8 @@ export const api = {
     request<AuthResponse>('/v1/auth/google', { method: 'POST', body: JSON.stringify({ idToken, installId }) }),
   emailSignUp: (email: string, password: string, name: string | null, installId: string) =>
     request<AuthResponse>('/v1/auth/email/signup', { method: 'POST', body: JSON.stringify({ email, password, name, installId }) }),
-  emailSignIn: (email: string, password: string) =>
-    request<AuthResponse>('/v1/auth/email/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  emailSignIn: (email: string, password: string, installId: string) =>
+    request<AuthResponse>('/v1/auth/email/login', { method: 'POST', body: JSON.stringify({ email, password, installId }) }),
   emailForgot: (email: string) => request<{ ok: true }>('/v1/auth/email/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
   emailReset: (email: string, code: string, password: string) =>
     request<AuthResponse>('/v1/auth/email/reset', { method: 'POST', body: JSON.stringify({ email, code, password }) }),
@@ -85,6 +85,8 @@ export const api = {
     form.append('detail', opts.detail ?? 'detailed');
     return request<StencilResult>('/v1/stencils', { method: 'POST', body: form });
   },
+  /** Stops a stencil being made. `cancelled: false` means it was already finished (and charged). */
+  cancelStencil: (requestId: string) => request<{ cancelled: boolean }>(`/v1/stencils/jobs/${requestId}`, { method: 'DELETE' }),
   /** Clean file for a stencil made during the free trial, once the user is subscribed. */
   unlock: (id: string) => request<{ cleanPng: string }>(`/v1/stencils/${id}/unlock`, { method: 'POST' }),
   // ---------- library backup ----------

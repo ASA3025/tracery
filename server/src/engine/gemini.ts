@@ -105,6 +105,9 @@ async function post(model: string, body: unknown, timeoutMs: number): Promise<an
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
+  }).catch((e: Error) => {
+    if (e.name === 'TimeoutError') throw e;
+    throw new AiFailed(`Could not reach Gemini: ${e.message}`); // retried, then reported plainly, like any AI failure
   });
   const json = (await res.json().catch(() => ({}))) as any;
   if (!res.ok) {

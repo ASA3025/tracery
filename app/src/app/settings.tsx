@@ -102,7 +102,6 @@ export default function Settings() {
       </Group>
 
       <Group title="App">
-        <Row label="Notifications" right={<Toggle label="Notifications" value={settings.notifications} onChange={(notifications) => update({ notifications })} />} />
         <Row label="Help & feedback" onPress={() => Linking.openURL(`mailto:${config.legal.support}`)} />
         <Row label="Privacy" onPress={() => Linking.openURL(config.legal.privacy)} />
         <Row label="Terms" onPress={() => Linking.openURL(config.legal.terms)} />

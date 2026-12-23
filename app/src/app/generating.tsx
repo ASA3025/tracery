@@ -7,8 +7,8 @@ import { Icon } from '@/components/Icon';
 import { Button, Card, Screen, T, TopBar } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { useDraft } from '@/lib/draft';
-import { makeStencil, StillWorking } from '@/lib/stencils';
-import { useStore } from '@/lib/store';
+import { cancelStencil, makeStencil, newRequestId, StillWorking } from '@/lib/stencils';
+import { isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 
 const STEPS = ['Found the subject', 'Mapped the edges', 'Cleaning up lines', 'Sizing for print'];
@@ -17,6 +17,7 @@ export default function Generating() {
   const draft = useDraft();
   const [step, setStep] = useState(0);
   const cancelled = useRef(false);
+  const [requestId] = useState(newRequestId);
   const scan = useRef(new Animated.Value(0)).current;
   const setOnboarded = useStore((s) => s.setOnboarded);
 
@@ -46,7 +47,7 @@ export default function Generating() {
       detail: draft.detail,
       subject: draft.subject,
       category: draft.category,
-    })
+    }, requestId)
       .then((s) => {
         if (!alive || cancelled.current) return;
         setOnboarded(true);
@@ -55,14 +56,17 @@ export default function Generating() {
       .catch((e: Error) => {
         if (!alive || cancelled.current) return;
         if (e instanceof ApiError && e.code === 'no_credits') {
+          const subscribed = isSubscribed(useStore.getState().account);
           Alert.alert('Out of AI stencils', e.message, [
             { text: 'Not now', style: 'cancel', onPress: () => router.back() },
-            { text: 'See plans', onPress: () => router.replace('/paywall') },
+            subscribed
+              ? { text: 'Top up', onPress: () => router.replace('/(tabs)/account') }
+              : { text: 'See plans', onPress: () => router.replace('/paywall') },
           ]);
           return;
         }
         if (e instanceof StillWorking) {
-          Alert.alert('Still working on it', e.message, [{ text: 'OK', onPress: () => router.replace('/(tabs)') }]);
+          Alert.alert('Not finished yet', e.message, [{ text: 'OK', onPress: () => router.replace('/(tabs)') }]);
           return;
         }
         Alert.alert('That one didn’t work', e.message, [{ text: 'OK', onPress: () => router.back() }]);
@@ -76,6 +80,13 @@ export default function Generating() {
 
   if (!draft.photoUri) return <Redirect href="/new" />;
 
+  const cancel = () => {
+    cancelled.current = true;
+    // If this fails (no connection) the stencil still turns up in the Library.
+    cancelStencil(requestId).catch(() => undefined);
+    router.back();
+  };
+
   const title = `${draft.subject ?? 'Your photo'} · ${draft.style === 'outline' ? 'Outline' : 'Shaded'}`;
   const translateY = scan.interpolate({ inputRange: [0, 1], outputRange: [0, 246] });
 
@@ -86,7 +97,7 @@ export default function Generating() {
       <TopBar
         left={<View />}
         title={title}
-        right={<Button variant="ghost" title="Cancel" onPress={() => { cancelled.current = true; router.back(); }} style={{ paddingHorizontal: 0 }} />}
+        right={<Button variant="ghost" title="Cancel" onPress={cancel} style={{ paddingHorizontal: 0 }} />}
       />
       <View style={styles.frame}>
         <Image source={{ uri: draft.photoUri }} contentFit="cover" style={[StyleSheet.absoluteFill, { opacity: 0.55 }]} />

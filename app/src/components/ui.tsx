@@ -178,6 +178,7 @@ export function Pill({ children, tone = 'accent' }: { children: ReactNode; tone?
 }
 
 export function UsageMeter({ left, total, label = 'AI stencils this month', note }: { left: number; total: number; label?: string; note?: string }) {
+  total = Math.max(total, left); // bonus and bought stencils can take it past the usual total
   const used = total > 0 ? Math.min(1, (total - left) / total) : 1;
   return (
     <View style={{ gap: 10 }} accessible accessibilityLabel={`${label}: ${left} of ${total} left`}>

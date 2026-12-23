@@ -32,6 +32,13 @@ export default function Account() {
     }
   };
 
+  const restorePressed = () =>
+    run('restore', async () => {
+      await restore();
+      if (isSubscribed(useStore.getState().account)) Alert.alert('Purchases restored');
+      else Alert.alert('Nothing to restore', 'We could not find an active Tracery plan on this account.');
+    });
+
   const initial = (account.artistName ?? 'A').trim().charAt(0).toUpperCase();
 
   return (
@@ -95,7 +102,7 @@ export default function Account() {
         <Row label="Settings" onPress={() => router.push('/settings')} />
       </Group>
 
-      <Pressable accessibilityRole="button" onPress={() => run('restore', restore, 'Purchases restored')} hitSlop={8} style={{ alignSelf: 'center' }}>
+      <Pressable accessibilityRole="button" onPress={restorePressed} hitSlop={8} style={{ alignSelf: 'center' }}>
         <Text style={styles.restore}>Restore purchases</Text>
       </Pressable>
       <T.Small style={{ textAlign: 'center', marginTop: -8 }}>Reinstalled or on a new phone? This brings back a plan you already pay for.</T.Small>

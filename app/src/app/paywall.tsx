@@ -6,7 +6,7 @@ import { Icon } from '@/components/Icon';
 import { Button, IconButton, Screen, T } from '@/components/ui';
 import { config } from '@/lib/config';
 import { PLANS, TOP_UP, type PlanId } from '@/lib/plans';
-import { loadPrices, PurchaseCancelled, restore, subscribe } from '@/lib/purchases';
+import { isDowngrade, loadPrices, PurchaseCancelled, purchasesEnabled, restore, subscribe } from '@/lib/purchases';
 import { unlockStencil } from '@/lib/stencils';
 import { isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
@@ -38,7 +38,7 @@ export default function Paywall() {
   };
 
   const buy = async () => {
-    const { signedInWith } = useStore.getState().account;
+    const { signedInWith, plan: current } = useStore.getState().account;
     if (!signedInWith || signedInWith === 'guest') {
       Alert.alert('Sign in first', 'Make an account so your plan and stencils are safe if you change phones.', [
         { text: 'Not now', style: 'cancel' },
@@ -49,6 +49,7 @@ export default function Paywall() {
     setBusy('buy');
     try {
       await subscribe(plan);
+      if (purchasesEnabled && isDowngrade(current, plan)) Alert.alert('Plan change booked', `You keep your current plan until the month you’ve paid for ends, then move to ${chosen.name}.`);
       await finish();
     } catch (e) {
       if (!(e instanceof PurchaseCancelled)) Alert.alert('Purchase failed', (e as Error).message);

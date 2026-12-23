@@ -1,9 +1,12 @@
 import { Image } from 'expo-image';
 import { Redirect, router } from 'expo-router';
+import { useEffect } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
 import { Button, Card, Screen, Segmented, T, Toggle, TopBar } from '@/components/ui';
+import { api } from '@/lib/api';
+import { isDemoMode } from '@/lib/config';
 import { portraitWeight, useDraft } from '@/lib/draft';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
@@ -21,25 +24,33 @@ export default function ChooseStyle() {
   const draft = useDraft();
   const account = useStore((s) => s.account);
   const defaultWeight = useStore((s) => s.settings.defaultWeight);
-  if (!draft.photoUri) return <Redirect href="/new" />;
-
   const subscribed = isSubscribed(account);
   const left = aiStencilsLeft(account);
-  const cta = subscribed ? 'Generate stencil' : left > 0 ? 'Generate free preview' : 'Generate preview';
+  const out = left <= 0;
+
+  // Looks like they've run out: check with the server first, in case the month has just renewed.
+  useEffect(() => {
+    if (!out || isDemoMode) return;
+    api.me().then(({ account: fresh }) => useStore.getState().updateAccount(fresh)).catch(() => undefined);
+  }, [out]);
+
+  if (!draft.photoUri) return <Redirect href="/new" />;
+
+  const cta = out ? (subscribed ? 'Top up' : 'See plans') : subscribed ? 'Generate stencil' : 'Generate free preview';
   const note = subscribed
     ? left > 0
       ? `Uses 1 of your ${left} AI stencils left`
-      : 'Out of AI stencils this month. Top up in Account.'
+      : 'You’ve used this month’s AI stencils.'
     : left > 0
       ? `Uses 1 of your ${left} free AI stencil${left === 1 ? '' : 's'}`
-      : 'Free watermarked preview';
+      : 'You’ve used your free AI stencils. Pick a plan to keep going.';
 
   return (
     <Screen
       scroll
       footer={
         <>
-          <Button title={cta} onPress={() => router.push('/generating')} />
+          <Button title={cta} onPress={() => router.push(!out ? '/generating' : subscribed ? '/(tabs)/account' : '/paywall')} />
           <T.Small style={{ textAlign: 'center' }}>{note}</T.Small>
         </>
       }

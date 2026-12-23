@@ -141,7 +141,11 @@ function runJob(job: PendingJob): Promise<Stencil> {
       }
     }
     if (Date.now() - job.startedAt > JOB_MAX_AGE) dropJob(job);
-    else throw new StillWorking('Still working on this one. It will appear in your Library when it’s ready.');
+    else throw new StillWorking(
+      lastError instanceof ApiError
+        ? 'Still working on this one. It will appear in your Library when it’s ready.'
+        : 'We can’t reach Tracery right now. Check your connection. Once you’re back online we’ll finish your stencil and put it in your Library. You’re only charged when it’s made.',
+    );
     if (lastError instanceof ApiError) throw lastError;
     throw new Error('We couldn’t reach Tracery. Check your connection and try again. Nothing was charged.');
   })().finally(() => inflight.delete(job.requestId));
@@ -195,15 +199,28 @@ async function finishStencil(job: PendingJob, result: StencilResult): Promise<St
   return stencil;
 }
 
-export async function makeStencil(opts: MakeOptions): Promise<Stencil> {
+export const newRequestId = () => `req_${newId()}`;
+
+export async function makeStencil(opts: MakeOptions, requestId = newRequestId()): Promise<Stencil> {
   if (isDemoMode) {
     const result = await makeDemo(opts);
     return finishStencil({ requestId: newId(), startedAt: Date.now(), opts: { ...opts, photoUri: await keepPhoto(opts.photoUri, newId()) } }, result);
   }
-  const requestId = `req_${newId()}`;
   const job: PendingJob = { requestId, startedAt: Date.now(), opts: { ...opts, photoUri: await keepPhoto(opts.photoUri, requestId) } };
   useStore.getState().addPendingJob(job);
   return runJob(job);
+}
+
+/**
+ * The artist pressed Cancel: the server throws the stencil away and doesn't charge. If it was already
+ * finished, or the server can't be reached, the job is left alone and the stencil lands in the Library
+ * (it has been paid for, so it shouldn't vanish).
+ */
+export async function cancelStencil(requestId: string) {
+  if (isDemoMode) return;
+  const { cancelled } = await withSession(() => api.cancelStencil(requestId));
+  const job = useStore.getState().pendingJobs.find((j) => j.requestId === requestId);
+  if (cancelled && job) dropJob(job);
 }
 
 /** A copy of the photo that survives the app being closed (the picker's copy lives in the cache). */
@@ -257,8 +274,10 @@ export async function unlockStencil(id: string): Promise<boolean> {
       png = (await withSession(() => api.unlock(id))).cleanPng;
     } catch (e) {
       // Stencils traced on the phone while offline have no server copy: trace them again cleanly.
-      if (e instanceof ApiError && e.status === 404) png = await traceAgain();
-      else throw e;
+      // Never do that to an AI stencil: the artist would get a different, worse drawing.
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+      if (s.engine !== 'tracer') throw new Error('We couldn’t find the clean file for this stencil on your account. Email hello@gettracery.com and we’ll sort it.');
+      png = await traceAgain();
     }
   }
   updateStencil(id, { cleanUri: writeBase64(id, 'clean.png', png), unlocked: true });

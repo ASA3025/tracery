@@ -135,18 +135,35 @@ test('RevenueCat webhooks: purchase, top-up once, renewal resets, expiry ends', 
   await hook(topup); // duplicate delivery
   await hook({ ...topup, id: 'e2b' }); // same store transaction, new event id
   assert.equal((await me()).creditsLeft, 29);
+  assert.equal((await me()).creditsTotal, 30);
 
   await hook({ id: 'e3', type: 'RENEWAL', app_user_id: account.userId, product_id: 'tracery_starter_monthly' });
-  assert.equal((await me()).creditsLeft, 20);
+  assert.equal((await me()).creditsLeft, 30, 'the monthly 20 reset, the 10 bought ones stay');
 
+  await makeStencil(token);
+  await hook({ id: 'e3b', type: 'CANCELLATION', app_user_id: account.userId, product_id: 'tracery_starter_monthly' });
+  await hook({ id: 'e3c', type: 'UNCANCELLATION', app_user_id: account.userId, product_id: 'tracery_starter_monthly', expiration_at_ms: Date.now() + 864e5 });
+  assert.equal((await me()).creditsLeft, 29, 'cancelling and un-cancelling does not refill the month');
+
+  // Upgrade: the store sends the change and a renewal onto the new plan together.
   await hook({ id: 'e4', type: 'PRODUCT_CHANGE', app_user_id: account.userId, product_id: 'tracery_starter_monthly', new_product_id: 'tracery_pro_monthly' });
+  await hook({ id: 'e4b', type: 'RENEWAL', app_user_id: account.userId, product_id: 'tracery_pro_monthly' });
   assert.equal((await me()).plan, 'pro');
-  assert.equal((await me()).creditsLeft, 100);
+  assert.equal((await me()).creditsLeft, 110);
+
+  // Downgrade: Pro has been paid for, so it stays until the renewal.
+  await hook({ id: 'e4c', type: 'PRODUCT_CHANGE', app_user_id: account.userId, product_id: 'tracery_pro_monthly', new_product_id: 'tracery_starter_monthly' });
+  assert.equal((await me()).plan, 'pro');
+  assert.equal((await me()).creditsLeft, 110);
 
   await hook({ id: 'e5', type: 'EXPIRATION', app_user_id: account.userId, product_id: 'tracery_pro_monthly' });
   const after = await me();
   assert.equal(after.plan, null);
   assert.equal(after.creditsLeft, 0);
+  assert.equal(after.freeLeft, 13, 'bought stencils outlive the plan');
+  const { body } = await makeStencil(token);
+  assert.ok(body.cleanPng, 'a bought stencil is clean even without a plan');
+  assert.equal(body.account.freeLeft, 12);
 });
 
 test('subject check names the photo', async () => {
@@ -340,4 +357,89 @@ test('stencil jobs: the same request id is made and charged once, and can be col
   const other = await guest('install-jobs-2');
   const theirs = await app.request('/v1/stencils/jobs/req_abcdef123', { headers: { Authorization: `Bearer ${other.token}` } });
   assert.equal(theirs.status, 404);
+});
+
+test('cancelling a stencil: nothing charged or saved, before or during the drawing; a finished one stays', async () => {
+  let release = () => {};
+  let started = () => {};
+  const drawing = new Promise<void>((r) => { started = r; });
+  const slow = createApp({
+    draw: async () => {
+      started();
+      await new Promise<void>((r) => { release = r; });
+      return sampleDrawing();
+    },
+  });
+  const { token } = await guest();
+  const headers = { Authorization: `Bearer ${token}` };
+  const send = async (target: typeof app, requestId: string) => {
+    const form = new FormData();
+    form.append('image', new File([new Uint8Array(await samplePhoto())], 'photo.jpg', { type: 'image/jpeg' }));
+    form.append('requestId', requestId);
+    return target.request('/v1/stencils', { method: 'POST', body: form, headers });
+  };
+  const cancel = async (target: typeof app, requestId: string) =>
+    ((await (await target.request(`/v1/stencils/jobs/${requestId}`, { method: 'DELETE', headers })).json()) as any).cancelled;
+  const freeLeft = async () => ((await (await app.request('/v1/me', { headers })).json()) as any).account.freeLeft;
+
+  const running = send(slow, 'req_cancel_mid');
+  await drawing;
+  assert.equal(await cancel(slow, 'req_cancel_mid'), true);
+  release();
+  const res = await running;
+  assert.equal(res.status, 409);
+  assert.equal(((await res.json()) as any).code, 'cancelled');
+  assert.equal(await freeLeft(), 3);
+
+  assert.equal(await cancel(app, 'req_cancel_early'), true);
+  assert.equal((await send(app, 'req_cancel_early')).status, 409);
+  assert.equal(aiCalls, 0);
+
+  assert.equal((await send(app, 'req_too_late')).status, 200);
+  assert.equal(await cancel(app, 'req_too_late'), false);
+  assert.equal((await send(app, 'req_too_late')).status, 200);
+  assert.equal(await freeLeft(), 2);
+});
+
+test('guest previews follow the artist into an account they already have', async () => {
+  const signup = (await (await postJson('/v1/auth/email/signup', { email: 'old@artist.com', password: 'password1', installId: 'old-phone-1' })).json()) as any;
+  const g = await guest('new-phone-1');
+  const { body } = await makeStencil(g.token);
+  const login = (await (await postJson('/v1/auth/email/login', { email: 'old@artist.com', password: 'password1', installId: 'new-phone-1' })).json()) as any;
+  assert.equal(login.account.userId, signup.account.userId);
+  await post('/v1/dev/grant', login.token, { plan: 'starter' });
+  const unlocked = await post(`/v1/stencils/${body.id}/unlock`, login.token);
+  assert.equal(unlocked.status, 200);
+  assert.ok(((await unlocked.json()) as any).cleanPng);
+  assert.equal((await post(`/v1/stencils/${body.id}/unlock`, g.token)).status, 404);
+});
+
+test('a dropped connection to the AI is tried again; if it stays down, a plain error and no charge', async (t) => {
+  const live = createApp(); // the real Gemini client, on a stubbed network
+  const { token } = await guest();
+  const send = async () => {
+    const form = new FormData();
+    form.append('image', new File([new Uint8Array(await samplePhoto())], 'photo.jpg', { type: 'image/jpeg' }));
+    return live.request('/v1/stencils', { method: 'POST', body: form, headers: { Authorization: `Bearer ${token}` } });
+  };
+  const drawing = (await sampleDrawing()).toString('base64');
+  let calls = 0;
+  let down = 1;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    if (down-- > 0) throw new TypeError('fetch failed');
+    return Response.json({ candidates: [{ content: { parts: [{ inlineData: { data: drawing } }] } }] });
+  });
+
+  const ok = await send();
+  assert.equal(ok.status, 200);
+  assert.ok(calls >= 2);
+  assert.equal(((await ok.json()) as any).account.freeLeft, 2);
+
+  down = Infinity;
+  const failed = await send();
+  assert.equal(failed.status, 503);
+  assert.equal(((await failed.json()) as any).code, 'ai_failed');
+  const me = (await (await app.request('/v1/me', { headers: { Authorization: `Bearer ${token}` } })).json()) as any;
+  assert.equal(me.account.freeLeft, 2);
 });

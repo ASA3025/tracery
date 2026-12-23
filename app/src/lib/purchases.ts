@@ -110,8 +110,13 @@ async function refreshFromServer(devFallback: () => Promise<{ account: Partial<A
   }
 }
 
+/** Moving to a smaller plan: the store keeps the current one until the paid month ends. */
+export const isDowngrade = (from: PlanId | null, to: PlanId) =>
+  from !== null && PLANS.findIndex((p) => p.id === to) < PLANS.findIndex((p) => p.id === from);
+
 export async function subscribe(planId: PlanId) {
   const plan = planById(planId)!;
+  const later = isDowngrade(useStore.getState().account.plan, planId);
   if (!purchasesEnabled && !simulate) notLiveYet();
   if (isDemoMode && simulate) {
     const pool = plan.monthlyStencils * plan.artists; // Studio: 2 artists × 120 share one pool for now
@@ -125,6 +130,7 @@ export async function subscribe(planId: PlanId) {
     return;
   }
   if (purchasesEnabled) await buy(plan.productId);
+  if (purchasesEnabled && later) return; // nothing changes on the server until the next renewal
   await refreshFromServer(() => devGrant({ plan: planId }), (a) => a.plan === planId);
 }
 

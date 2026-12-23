@@ -63,7 +63,7 @@ export function createApp(deps: AppDeps = {}) {
     } catch {
       return c.json({ error: 'Apple sign-in could not be verified' }, 401);
     }
-    return session(c, claimWaitlist(rememberEmail(linkIdentity({ apple_sub: id.sub }, installId, fullName ?? null), id.email), id.email));
+    return session(c, claimWaitlist(rememberEmail(await linkIdentity({ apple_sub: id.sub }, installId, fullName ?? null), id.email), id.email));
   });
 
   app.post('/v1/auth/google', async (c) => {
@@ -74,7 +74,7 @@ export function createApp(deps: AppDeps = {}) {
     } catch (e) {
       return c.json({ error: (e as Error).message }, 401);
     }
-    return session(c, claimWaitlist(rememberEmail(linkIdentity({ google_sub: id.sub }, installId, null), id.email), id.email));
+    return session(c, claimWaitlist(rememberEmail(await linkIdentity({ google_sub: id.sub }, installId, null), id.email), id.email));
   });
 
   // ---------- email + password ----------
@@ -110,7 +110,7 @@ export function createApp(deps: AppDeps = {}) {
   });
 
   app.post('/v1/auth/email/login', async (c) => {
-    const body = await c.req.json<{ email?: string; password?: string }>();
+    const body = await c.req.json<{ email?: string; password?: string; installId?: string }>();
     const email = normaliseEmail(body.email ?? '');
     if (tooManyTries(email)) return c.json({ error: 'Too many tries. Wait 15 minutes, or reset your password.' }, 429);
     const user = users.byEmail(email);
@@ -118,6 +118,7 @@ export function createApp(deps: AppDeps = {}) {
       failed(email);
       return c.json({ error: 'Wrong email or password' }, 401);
     }
+    await adoptGuestStencils(body.installId, user);
     return session(c, user);
   });
 
@@ -162,12 +163,32 @@ export function createApp(deps: AppDeps = {}) {
     email && user.identity_email !== email ? users.update(user.id, { identity_email: email }) : user;
 
   /** Existing account for this identity wins; otherwise the guest account on this phone is upgraded. */
-  function linkIdentity(identity: { apple_sub?: string; google_sub?: string }, installId: string | undefined, name: string | null): User {
+  async function linkIdentity(identity: { apple_sub?: string; google_sub?: string }, installId: string | undefined, name: string | null): Promise<User> {
     const existing = identity.apple_sub ? users.byApple(identity.apple_sub) : users.byGoogle(identity.google_sub!);
-    if (existing) return existing;
+    if (existing) {
+      await adoptGuestStencils(installId, existing);
+      return existing;
+    }
     const guest = installId ? users.byInstall(installId) : undefined;
     if (guest && !guest.apple_sub && !guest.google_sub && !guest.email) return users.update(guest.id, { ...identity, artist_name: guest.artist_name ?? name });
     return users.create({ ...identity, artist_name: name });
+  }
+
+  /**
+   * Signing in to an account that already exists: previews made as a guest on this phone go with the
+   * artist, so they can still be unlocked there.
+   */
+  async function adoptGuestStencils(installId: string | undefined, user: User) {
+    const guest = installId ? users.byInstall(installId) : undefined;
+    if (!guest || guest.id === user.id || hasIdentity(guest)) return;
+    for (const { id } of stencils.forUser(guest.id)) {
+      try {
+        await storage.move(guest.id, user.id, id);
+        stencils.setUser(id, user.id);
+      } catch (e) {
+        log('could not move guest stencil', { id, err: String(e) });
+      }
+    }
   }
 
   // ---------- everything below needs a session ----------
@@ -313,8 +334,10 @@ export function createApp(deps: AppDeps = {}) {
    * mid-way (iOS cuts the connection) and the app can collect it afterwards, without paying twice.
    * Kept in memory for JOB_TTL; a server restart forgets them (the app then says it couldn't finish).
    */
-  type JobResult = { status: 200 | 402 | 429 | 503; body: Record<string, unknown> };
-  const jobs = new Map<string, { promise: Promise<JobResult>; result?: JobResult; at: number }>();
+  type JobResult = { status: 200 | 402 | 409 | 429 | 503; body: Record<string, unknown> };
+  type Job = { promise: Promise<JobResult>; result?: JobResult; at: number; cancelled?: boolean };
+  const jobs = new Map<string, Job>();
+  const CANCELLED: JobResult = { status: 409, body: { error: 'Cancelled. Nothing was charged.', code: 'cancelled' } };
   const JOB_TTL = 2 * 60 * 60_000;
   const jobKey = (userId: string, requestId: string) => `${userId}:${requestId}`;
   const validRequestId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(v);
@@ -331,6 +354,24 @@ export function createApp(deps: AppDeps = {}) {
     return c.json(job.result.body, job.result.status);
   });
 
+  /**
+   * The artist pressed Cancel. A stencil still being made is thrown away and not charged; one already
+   * finished stays (`cancelled: false`) and the app keeps it. Works before the upload has arrived too.
+   */
+  app.delete('/v1/stencils/jobs/:requestId', (c) => {
+    const requestId = c.req.param('requestId');
+    if (!validRequestId(requestId)) return c.json({ error: 'Bad request id' }, 400);
+    const key = jobKey(c.get('user').id, requestId);
+    const job = jobs.get(key);
+    if (job?.result) return c.json({ cancelled: job.result.status !== 200 });
+    if (job) job.cancelled = true;
+    else {
+      sweepJobs();
+      jobs.set(key, { promise: Promise.resolve(CANCELLED), result: CANCELLED, at: Date.now() });
+    }
+    return c.json({ cancelled: true });
+  });
+
   app.post('/v1/stencils', upload, async (c) => {
     const read = await readPhoto(c);
     if (read instanceof Response) return read;
@@ -343,17 +384,18 @@ export function createApp(deps: AppDeps = {}) {
       return c.json(r.body, r.status);
     }
     sweepJobs();
-    const promise = runStencilJob(c.get('user'), read);
+    const job = { at: Date.now() } as Job;
+    // The result is stored in the same step as the charge, so a cancel never lands between the two.
+    job.promise = runStencilJob(c.get('user'), read, () => job.cancelled === true, (r) => { job.result = r; });
     if (key) {
-      const job: { promise: Promise<JobResult>; result?: JobResult; at: number } = { promise, at: Date.now() };
       jobs.set(key, job);
-      void promise.then((r) => { job.result = r; }, () => { jobs.delete(key); });
+      void job.promise.then((r) => { job.result = r; }, () => { jobs.delete(key); });
     }
-    const r = await promise;
+    const r = await job.promise;
     return c.json(r.body, r.status);
   });
 
-  async function runStencilJob(startUser: User, read: { photo: Buffer; form: Record<string, string | File> }): Promise<JobResult> {
+  async function runStencilJob(startUser: User, read: { photo: Buffer; form: Record<string, string | File> }, cancelled: () => boolean, onCharged: (r: JobResult) => void): Promise<JobResult> {
     let user = startUser;
     const now = Date.now();
     const hits = (recent.get(user.id) ?? []).filter((t) => now - t < 60_000);
@@ -380,6 +422,7 @@ export function createApp(deps: AppDeps = {}) {
     }
     const opts = { style, weight, portrait, detail };
     let result = await makeStencilImage(read.photo, opts, true, draw);
+    if (cancelled()) return CANCELLED;
     if (result.engine !== 'ai') {
       log('ai failed, retrying', { user: user.id, reason: result.fallbackReason });
       result = await makeStencilImage(read.photo, opts, true, draw);
@@ -391,29 +434,36 @@ export function createApp(deps: AppDeps = {}) {
         body: { error: 'Our AI couldn’t draw this photo just now. Nothing was charged. Try again, or use a photo with a plainer background.', code: 'ai_failed' },
       };
     }
-    // Re-read the account: credits may have changed while the AI was drawing.
-    user = users.get(user.id) ?? user;
-    user = chargeAi(user);
-    if (result.drawings) log('ai stencil', { user: user.id, drawings: result.drawings });
-
     const id = newId('stn');
-    stencils.insert({ id, user_id: user.id, engine: result.engine, style, weight, portrait: portrait ? 1 : 0, width: result.width, height: result.height });
     await storage.put(user.id, id, result.png);
+    const marked = await watermark(result.png);
+    if (cancelled()) {
+      await storage.remove(user.id, id);
+      return CANCELLED;
+    }
+    // From here to `onCharged` nothing waits, so a cancel is either in time (above) or too late.
+    // Re-read the account: credits may have changed while the AI was drawing.
+    const charge = chargeAi(users.get(user.id) ?? user);
+    user = charge.user;
+    if (result.drawings) log('ai stencil', { user: user.id, drawings: result.drawings });
+    stencils.insert({ id, user_id: user.id, engine: result.engine, style, weight, portrait: portrait ? 1 : 0, width: result.width, height: result.height });
 
-    const clean = isSubscribed(user);
-    return {
+    const clean = isSubscribed(user) || charge.paid;
+    const done: JobResult = {
       status: 200,
       body: {
         id,
         engine: result.engine,
         watermarked: !clean,
-        previewPng: (clean ? result.png : await watermark(result.png)).toString('base64'),
+        previewPng: (clean ? result.png : marked).toString('base64'),
         cleanPng: clean ? result.png.toString('base64') : null,
         width: result.width,
         height: result.height,
         account: publicAccount(user),
       },
     };
+    onCharged(done);
+    return done;
   }
 
   /** Clean file for a stencil made while on the free trial, once the artist subscribes. */
