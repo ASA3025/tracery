@@ -25,7 +25,9 @@ export default function PrintScreen() {
   const updateSettings = useStore((st) => st.updateSettings);
   const updateStencil = useStore((st) => st.updateStencil);
   const [busy, setBusy] = useState<string | null>(null);
-  const [mirror, setMirror] = useState(settings.mirror);
+  // Thermal printers and tablets don't need flipping; inkjet stencil ink does.
+  const mirrorFor = (p: Printer) => p === 'inkjet' && settings.mirror;
+  const [mirror, setMirror] = useState(mirrorFor(settings.printer));
   const [format, setFormat] = useState<ExportFormat>('pdf');
   const [fourK, setFourK] = useState(false);
   if (!s) return <Redirect href="/(tabs)" />;
@@ -143,7 +145,10 @@ export default function PrintScreen() {
 
       <Card>
         <T.Label>Printer</T.Label>
-        <Segmented<Printer> options={['thermal', 'inkjet', 'tablet']} labels={{ thermal: 'Thermal', inkjet: 'Inkjet', tablet: 'Tablet' }} value={printer} onChange={(p) => updateSettings({ printer: p })} />
+        <Segmented<Printer> options={['thermal', 'inkjet', 'tablet']} labels={{ thermal: 'Thermal', inkjet: 'Inkjet', tablet: 'Tablet' }} value={printer} onChange={(p) => {
+            updateSettings({ printer: p });
+            setMirror(mirrorFor(p));
+          }} />
         <T.Small>{PRINTERS[printer].note}</T.Small>
         <T.Label>Line colour</T.Label>
         <View style={styles.inks} accessibilityRole="radiogroup">
@@ -172,7 +177,7 @@ export default function PrintScreen() {
         <View style={styles.rowBetween}>
           <View style={{ flex: 1 }}>
             <T.Label>Mirror for transfer</T.Label>
-            <T.Small>Flips the print so words and faces read the right way once it&apos;s on skin. Do a test print: most thermal printers already flip it for you.</T.Small>
+            <T.Small>Flips the print so words and faces read the right way once it&apos;s on skin. Thermal printers already flip it, so it starts off for them and on for inkjet.</T.Small>
           </View>
           <Toggle label="Mirror for transfer" value={mirror} onChange={setMirror} />
         </View>
