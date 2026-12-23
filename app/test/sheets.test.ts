@@ -124,3 +124,22 @@ test('lettering: alpha crop finds the inked pixels', () => {
   assert.deepEqual(alphaBounds(px, w, h), { x: 2, y: 1, width: 2, height: 2 });
   assert.equal(alphaBounds(new Uint8Array(16), 2, 2), null);
 });
+
+test('lettering arc warp: arch keeps the baseline length, dip keeps the letter tops apart', async () => {
+  const { arcWarp } = await import('../src/lib/lettering.ts');
+  const near = (a: number, b: number, e = 1e-6) => Math.abs(a - b) < e;
+  assert.equal(arcWarp(100, 0, 20), null);
+  const up = arcWarp(100, 90, 20)!;
+  // Middle stays put; the ends come down and in; the baseline keeps its length (arc of 90°).
+  assert.ok(near(up(0, 0).x, 0) && near(up(0, 0).y, 0));
+  const r = 100 / (Math.PI / 2);
+  assert.ok(near(up(50, 0).x, r * Math.sin(Math.PI / 4)) && up(50, 0).y > 0);
+  assert.ok(near(up(-50, 0).x, -up(50, 0).x) && near(up(-50, 0).y, up(50, 0).y));
+  // Letter tops (y < 0) fan out on an arch.
+  assert.ok(up(50, -20).x - up(-50, -20).x > up(50, 0).x - up(-50, 0).x);
+  const dip = arcWarp(100, -90, 20)!;
+  assert.ok(near(dip(0, 0).y, 0) && dip(50, 0).y < 0);
+  // On a dip the tops are kept apart (no crushing): the span near the top matches the arc length's chord.
+  const topSpan = dip(50, -15).x - dip(-50, -15).x;
+  assert.ok(topSpan > 0.85 * 2 * r * Math.sin(Math.PI / 4));
+});
