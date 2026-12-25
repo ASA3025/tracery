@@ -1,11 +1,12 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppleMark, GoogleMark, LogoMark } from '@/components/Art';
-import { Button, goBackOrHome, IconButton } from '@/components/ui';
+import { Button, ErrorText, goBackOrHome, IconButton } from '@/components/ui';
+import { ApiError } from '@/lib/api';
 import { appleSignInAvailable, continueAsGuest, emailSignInAvailable, googleSignInAvailable, signInWithApple, signInWithGoogle } from '@/lib/auth';
 import { config } from '@/lib/config';
 import { useStore } from '@/lib/store';
@@ -18,6 +19,7 @@ export default function SignIn() {
   const canSignIn = apple || google || email;
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const setOnboarded = useStore((s) => s.setOnboarded);
 
   useEffect(() => {
@@ -34,12 +36,15 @@ export default function SignIn() {
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
+    setError(null);
     try {
       await fn();
       done();
     } catch (e) {
       const code = (e as { code?: string }).code;
-      if (code !== 'ERR_REQUEST_CANCELED') Alert.alert('Sign in failed', (e as Error).message);
+      if (code === 'ERR_REQUEST_CANCELED') return;
+      const what = key === 'guest' ? 'We couldn’t start Tracery.' : `We couldn’t sign you in with ${key === 'google' ? 'Google' : 'Apple'}.`;
+      setError(`${what} ${e instanceof ApiError ? e.message : 'Check your connection and try again.'}`);
     } finally {
       setBusy(null);
     }
@@ -74,6 +79,7 @@ export default function SignIn() {
       </View>
 
       <View style={styles.actions}>
+        {error ? <ErrorText style={{ textAlign: 'center' }}>{error}</ErrorText> : null}
         {google ? (
           <Button variant="light" title="Continue with Google" icon={<GoogleMark />} loading={busy === 'google'} disabled={busy !== null} onPress={() => run('google', signInWithGoogle)} style={styles.light} />
         ) : null}
@@ -81,7 +87,7 @@ export default function SignIn() {
           <Button variant="light" title="Continue with Apple" icon={<AppleMark />} loading={busy === 'apple'} disabled={busy !== null} onPress={() => run('apple', signInWithApple)} style={styles.light} />
         ) : null}
         {email ? (
-          <Button variant="secondary" title="Continue with email" disabled={busy !== null} onPress={() => router.push('/email-sign-in')} style={styles.dark} />
+          <Button variant="secondary" title="Continue with email" disabled={busy !== null} onPress={() => { setError(null); router.push('/email-sign-in'); }} style={styles.dark} />
         ) : null}
         <Button
           variant={canSignIn ? 'ghost' : 'light'}

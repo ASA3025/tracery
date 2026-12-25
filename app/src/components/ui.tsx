@@ -1,7 +1,8 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Platform,
   Pressable,
@@ -110,6 +111,14 @@ const buttonVariants = {
   light: { box: { backgroundColor: colors.bone }, text: { color: colors.ink } },
   danger: { box: { borderWidth: 1, borderColor: colors.borderStrong }, text: { color: colors.danger } },
 } as const;
+
+/** A red message on the page, read out by VoiceOver when it appears. */
+export function ErrorText({ children, style }: { children: string; style?: StyleProp<TextStyle> }) {
+  useEffect(() => {
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(children);
+  }, [children]);
+  return <T.Small accessibilityRole="alert" accessibilityLiveRegion="polite" style={[{ color: colors.danger }, style]}>{children}</T.Small>;
+}
 
 export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   return <View style={[s.card, style]}>{children}</View>;

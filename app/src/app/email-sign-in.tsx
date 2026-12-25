@@ -1,16 +1,15 @@
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
-import { Button, Screen, T, TopBar } from '@/components/ui';
+import { Button, ErrorText, Screen, T, TopBar } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { resetPassword, sendResetCode, signInWithEmail, signUpWithEmail } from '@/lib/auth';
 import { PASSWORD_MIN, passwordStrength } from '@/lib/password';
+import { emailFormError, type EmailMode as Mode, type FormError } from '@/lib/signInErrors';
 import { useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
-
-type Mode = 'signin' | 'signup' | 'forgot' | 'reset';
 
 const TITLES: Record<Mode, { title: string; body: string; action: string }> = {
   signin: { title: 'Sign in with email', body: 'Welcome back. Your library and plan follow you to any phone.', action: 'Sign in' },
@@ -28,6 +27,8 @@ export default function EmailSignIn() {
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<FormError | null>(null);
+  const [emailLeft, setEmailLeft] = useState(false);
   const setOnboarded = useStore((s) => s.setOnboarded);
 
   const done = () => {
@@ -40,12 +41,22 @@ export default function EmailSignIn() {
 
   const switchMode = (next: Mode) => {
     setMode(next);
+    // Each screen starts with an empty password: a new one is no use for signing in, or the other way round.
+    setPassword('');
     setConfirm('');
     setShowPassword(false);
+    setError(null);
+  };
+
+  /** Any edit clears the last error. */
+  const edit = (set: (v: string) => void) => (v: string) => {
+    set(v);
+    setError(null);
   };
 
   const submit = async () => {
     setBusy(true);
+    setError(null);
     try {
       if (mode === 'signin') {
         await signInWithEmail(email, password);
@@ -61,18 +72,15 @@ export default function EmailSignIn() {
         done();
       }
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'exists') {
-        switchMode('signin');
-        Alert.alert('You already have an account', 'Sign in with your password instead.');
-      } else {
-        Alert.alert('That didn’t work', e instanceof ApiError ? e.message : 'We couldn’t reach Tracery. Check your connection and try again.');
-      }
+      setError(emailFormError(mode, e instanceof ApiError ? e : null));
     } finally {
       setBusy(false);
     }
   };
 
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const errorAt = (at: FormError['at']) => (error?.at === at ? error.message : undefined);
+  const emailError = errorAt('email') ?? (emailLeft && email.trim() && !validEmail ? 'Enter a valid email address' : undefined);
   const needsPassword = mode !== 'forgot';
   const newPassword = mode === 'signup' || mode === 'reset';
   const ready = validEmail && (!needsPassword || password.length >= PASSWORD_MIN) && (!newPassword || confirm === password) && (mode !== 'reset' || code.trim().length === 6);
@@ -83,30 +91,45 @@ export default function EmailSignIn() {
       <Screen
         scroll
         header={<TopBar title={t.title} />}
-        footer={<Button title={t.action} loading={busy} disabled={!ready} onPress={submit} />}
+        footer={
+          <>
+            {error?.at === 'form' ? <ErrorText style={{ textAlign: 'center' }}>{error.message}</ErrorText> : null}
+            <Button title={t.action} loading={busy} disabled={!ready} onPress={submit} />
+          </>
+        }
       >
         <T.Body>{t.body}</T.Body>
 
         {mode === 'signup' ? (
-          <Field label="Your name or studio (optional)" value={name} onChange={setName} textContentType="name" autoComplete="name" />
+          <Field label="Your name or studio (optional)" value={name} onChange={edit(setName)} textContentType="name" autoComplete="name" />
         ) : null}
         <Field
           label="Email"
           value={email}
-          onChange={setEmail}
+          onChange={edit(setEmail)}
+          onFocus={() => setEmailLeft(false)}
+          onBlur={() => setEmailLeft(true)}
+          error={emailError}
           keyboardType="email-address"
           textContentType={mode === 'signup' ? 'username' : 'emailAddress'}
           autoComplete="email"
           editable={mode !== 'reset'}
-        />
+        >
+          {error?.offerSignIn ? (
+            <Pressable accessibilityRole="button" onPress={() => switchMode('signin')} hitSlop={8}>
+              <Text style={styles.link}>Sign in instead</Text>
+            </Pressable>
+          ) : null}
+        </Field>
         {mode === 'reset' ? (
-          <Field label="6-digit code" value={code} onChange={(v) => setCode(v.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" />
+          <Field label="6-digit code" value={code} onChange={edit((v) => setCode(v.replace(/\D/g, '').slice(0, 6)))} error={errorAt('code')} keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" />
         ) : null}
         {needsPassword ? (
           <Field
             label={mode === 'reset' ? 'New password' : 'Password'}
             value={password}
-            onChange={setPassword}
+            onChange={edit(setPassword)}
+            error={errorAt('password')}
             secure
             visible={showPassword}
             onToggleVisible={() => setShowPassword((v) => !v)}
@@ -120,7 +143,7 @@ export default function EmailSignIn() {
           <Field
             label="Retype password"
             value={confirm}
-            onChange={setConfirm}
+            onChange={edit(setConfirm)}
             secure
             visible={showPassword}
             onToggleVisible={() => setShowPassword((v) => !v)}
@@ -180,6 +203,9 @@ function Field({
   label,
   value,
   onChange,
+  onFocus,
+  onBlur,
+  error,
   secure,
   visible = false,
   onToggleVisible,
@@ -193,6 +219,10 @@ function Field({
   label: string;
   value: string;
   onChange: (v: string) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  /** Shown in red under the box, which turns red too. */
+  error?: string;
   secure?: boolean;
   /** Show a secure field's text instead of dots. */
   visible?: boolean;
@@ -216,6 +246,8 @@ function Field({
         <TextInput
           value={value}
           onChangeText={onChange}
+          onFocus={onFocus}
+          onBlur={onBlur}
           secureTextEntry={secure && !visible}
           editable={editable}
           autoCapitalize={textContentType === 'name' ? 'words' : 'none'}
@@ -225,7 +257,7 @@ function Field({
           autoComplete={autoComplete}
           accessibilityLabel={label}
           placeholderTextColor={colors.faint}
-          style={[styles.input, onToggleVisible && { paddingRight: 52 }, !editable && { opacity: 0.6 }]}
+          style={[styles.input, onToggleVisible && { paddingRight: 52 }, !editable && { opacity: 0.6 }, error ? { borderColor: colors.danger } : null]}
         />
         {onToggleVisible ? (
           <Pressable
@@ -238,6 +270,7 @@ function Field({
           </Pressable>
         ) : null}
       </View>
+      {error ? <ErrorText>{error}</ErrorText> : null}
       {children}
     </View>
   );
