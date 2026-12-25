@@ -1,12 +1,13 @@
 import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon, type IconName } from '@/components/Icon';
 import { Card, Pill, Screen, T, TopBar } from '@/components/ui';
 import { portraitWeight, useDraft } from '@/lib/draft';
+import { ensureSession } from '@/lib/auth';
 import { analyzePhoto, preparePhoto } from '@/lib/stencils';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
@@ -16,6 +17,11 @@ export default function AddPhoto() {
   const settings = useStore((s) => s.settings);
   const [busy, setBusy] = useState(false);
   const left = aiStencilsLeft(account);
+
+  // Straight from Welcome after signing out there's no session yet: get one now, so the count is right.
+  useEffect(() => {
+    ensureSession().catch(() => undefined);
+  }, []);
 
   const usePhoto = async (uri: string) => {
     setBusy(true);

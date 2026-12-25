@@ -80,7 +80,8 @@ export function BeforeAfter({ photoUri, stencilUri, height = 380 }: { photoUri: 
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(e) => nudge(e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1)}
       >
-        <Image source={{ uri: photoUri }} contentFit="cover" style={StyleSheet.absoluteFill} />
+        {/* Fitted exactly like the stencil, so the two line up under the divider. */}
+        <Image source={{ uri: photoUri }} contentFit="contain" style={[StyleSheet.absoluteFill, { margin: 10 }]} />
         <Animated.View pointerEvents="none" style={[styles.reveal, revealStyle]}>
           <View style={[styles.paper, { position: 'absolute', top: 0, bottom: 0, right: 0, width, borderRadius: 0 }]}>
             <Image source={{ uri: stencilUri }} tintColor={colors.line} contentFit="contain" style={[StyleSheet.absoluteFill, { margin: 10 }]} />

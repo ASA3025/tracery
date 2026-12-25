@@ -15,17 +15,22 @@ const TESTER_CREDITS = 9999;
 /** Paid plan, or a tester (gets clean files like a subscriber). */
 export const isSubscribed = (u: User) => u.plan !== null || isTester(u);
 
-/** Can this stencil use the AI engine? (Paid credits, or a free trial stencil.) */
-export const canUseAi = (u: User) => isTester(u) || (u.plan !== null ? u.credits_left > 0 : u.free_left > 0);
+/** Can this stencil use the AI engine? (Monthly allowance, a bought top-up, or a free trial stencil.) */
+export const canUseAi = (u: User) => isTester(u) || u.topup_left > 0 || (u.plan !== null ? u.credits_left > 0 : u.free_left > 0);
 
-/** Charge one AI stencil. Called only after the AI succeeded. */
-export function chargeAi(u: User): User {
-  if (isTester(u)) return u;
-  if (isSubscribed(u)) return users.update(u.id, { credits_left: Math.max(0, u.credits_left - 1) });
-  return users.update(u.id, { free_left: Math.max(0, u.free_left - 1) });
+/**
+ * Charge one AI stencil. Called only after the AI succeeded. The monthly allowance goes first and
+ * bought top-ups last, so nothing paid for is used up early. Without a plan, leftover top-ups go
+ * before the free trial, because they give a clean file (`paid`) and the trial a watermarked one.
+ */
+export function chargeAi(u: User): { user: User; paid: boolean } {
+  if (isTester(u)) return { user: u, paid: true };
+  if (u.plan !== null && u.credits_left > 0) return { user: users.update(u.id, { credits_left: u.credits_left - 1 }), paid: true };
+  if (u.topup_left > 0) return { user: users.update(u.id, { topup_left: u.topup_left - 1 }), paid: true };
+  return { user: users.update(u.id, { free_left: Math.max(0, u.free_left - 1) }), paid: u.plan !== null };
 }
 
-/** New subscription or a renewal: monthly allowance resets (no rollover). */
+/** New subscription or a renewal: monthly allowance resets (no rollover). Top-ups are untouched. */
 export function startPeriod(u: User, plan: PlanId, periodEnd: string | null): User {
   const n = PLANS[plan].monthlyStencils;
   return users.update(u.id, { plan, credits_left: n, credits_total: n, period_end: periodEnd });
@@ -38,8 +43,9 @@ export function changePlan(u: User, plan: PlanId, periodEnd: string | null): Use
   return users.update(u.id, { plan, credits_total: n, credits_left: Math.max(0, n - used), period_end: periodEnd });
 }
 
+/** Bought credits don't expire (App Store guideline 3.1.1): they outlive renewals and the plan itself. */
 export function addTopUp(u: User, n: number): User {
-  return users.update(u.id, { credits_left: u.credits_left + n, credits_total: u.credits_total + n });
+  return users.update(u.id, { topup_left: u.topup_left + n });
 }
 
 export function endSubscription(u: User): User {
@@ -63,9 +69,10 @@ const realAccount = (u: User) => ({
   email: u.email ?? null,
   studio: u.studio,
   plan: u.plan,
-  creditsLeft: u.credits_left,
-  creditsTotal: u.credits_total,
-  freeLeft: u.free_left,
+  creditsLeft: u.plan ? u.credits_left + u.topup_left : 0,
+  creditsTotal: u.plan ? u.credits_total + u.topup_left : 0,
+  // Without a plan the app shows this number, so leftover top-ups are counted here.
+  freeLeft: u.plan ? u.free_left : u.free_left + u.topup_left,
   resetsAt: u.period_end,
   renewsAt: u.period_end,
 });

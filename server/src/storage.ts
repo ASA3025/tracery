@@ -2,7 +2,7 @@
  * Where clean stencil files live until the artist unlocks them.
  * Local disk (a persistent volume) for launch; an S3/R2 bucket can replace this later.
  */
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { config } from './config.js';
@@ -36,6 +36,14 @@ export const storage = {
     } catch {
       return null;
     }
+  },
+  async remove(userId: string, id: string) {
+    await rm(path(userId, id), { force: true });
+  },
+  /** Moves a stencil's clean file to another account. */
+  async move(fromUserId: string, toUserId: string, id: string) {
+    await mkdir(join(config.storageDir, safe(toUserId)), { recursive: true });
+    await rename(path(fromUserId, id), path(toUserId, id));
   },
   /** Library backup files: <user>/lib/<stencil id>/<name>. */
   async putLibraryFile(userId: string, stencilId: string, name: string, bytes: Buffer) {
