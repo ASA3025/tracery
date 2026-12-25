@@ -2,21 +2,31 @@
 # Started by hand: Actions > iPhone build > Run workflow. Needs the EXPO_TOKEN repository secret.
 # Signing files come from Expo. The .ipa is kept for a day, then sent to TestFlight with `eas submit --path`.
 name: iPhone build
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Which Mac. xcode-27 is faster; macos-26-intel is usually free sooner.
+        type: choice
+        options: [xcode-27, macos-26-intel]
+        default: xcode-27
+      from_run:
+        description: Skip building and send the file from this earlier run (its number).
+        type: string
 permissions:
   contents: read
-concurrency: ios-build
+concurrency: ios-build-${{ inputs.runner }}
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
-    runs-on: xcode-27
+    if: ${{ !inputs.from_run }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 90
     defaults: { run: { working-directory: app } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
-      - run: sudo xcode-select -s /Applications/Xcode_27.2.app
+      - run: sudo xcode-select -s /Applications/Xcode_${{ inputs.runner == 'xcode-27' && '27.2' || '26.6' }}.app
       - run: npm ci
       - run: npm install --global eas-cli@28.5.0
       - run: eas build --local --platform ios --profile production --non-interactive --output "$RUNNER_TEMP/tracery.ipa"
@@ -24,3 +34,25 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
       - uses: actions/upload-artifact@v4
         with: { name: tracery-ipa, path: '${{ runner.temp }}/tracery.ipa', retention-days: 1, if-no-files-found: error }
+  # Puts the file on Expo, so `eas submit --id <build>` can send it to TestFlight.
+  upload:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.from_run) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read, actions: read }
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: tracery-ipa
+          path: ${{ runner.temp }}
+          run-id: ${{ inputs.from_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: npx --yes eas-cli@28.5.0 upload --platform ios --build-path "$RUNNER_TEMP/tracery.ipa" --non-interactive
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
