@@ -59,12 +59,16 @@ export function bendPoint(b: Bend, u: number, v: number): Pt {
 
 /**
  * How the stencil wraps round a limb in the skin preview.
- * `curve` 0 = flat, 1 = the design reaches most of the way round.
+ * Either `radius` (the arm's radius, in stencil widths: half the arm's width on
+ * screen divided by the stencil's width) or the older `curve` (0 flat, 1 the
+ * design reaches most of the way round).
+ * `taper` makes the arm wider further down the limb: the radius grows by
+ * `taper` times its size for every arm width you go down.
  * `angle` (radians, in the stencil's own frame) is the direction ACROSS the
  * limb: 0 when the limb runs straight up and down the stencil.
  * `aspect` is the stencil's height / width, so the wrap is round in real space.
  */
-export type Wrap = { curve: number; angle?: number; aspect?: number };
+export type Wrap = { curve?: number; radius?: number; taper?: number; angle?: number; aspect?: number };
 
 /**
  * Seen from the front, a design wrapped round a cylinder keeps its true size
@@ -76,38 +80,48 @@ export function wrapPoint(p: Pt, wrap: Wrap | number): Pt {
 }
 
 const norm = (wrap: Wrap | number) => {
-  const { curve, angle = 0, aspect = 1 } = typeof wrap === 'number' ? { curve: wrap } : wrap;
-  return { curve, angle, aspect };
+  const { curve = 0, radius, taper = 0, angle = 0, aspect = 1 } = typeof wrap === 'number' ? { curve: wrap } : wrap;
+  return { curve, radius, taper, angle, aspect };
 };
 
 /**
- * The limb's radius in stencil-width units. The slider goes from flat (huge
- * radius) to a thin limb the design reaches all the way round, so a design
- * wider than the arm visibly runs round the sides and out of sight.
+ * The limb's radius in stencil-width units at the design's centre. With `curve`
+ * the slider goes from flat (huge radius) to a thin limb the design reaches all
+ * the way round.
  */
 export function limbRadius(wrap: Wrap | number): number {
-  const { curve, angle, aspect } = norm(wrap);
+  const { curve, radius, angle, aspect } = norm(wrap);
+  if (radius !== undefined) return radius > 1e-4 ? radius : Infinity;
   if (curve < 1e-3) return Infinity;
   const half = 0.5 * Math.abs(Math.cos(angle)) + 0.5 * aspect * Math.abs(Math.sin(angle));
   const span = curve * Math.PI * 1.9; // angle round the limb covered by the whole design
   return half / (span / 2);
 }
 
+/** The limb's radius `along` (stencil widths, + = down the limb) from the design's centre. */
+export function radiusAlong(wrap: Wrap | number, along: number): number {
+  const r = limbRadius(wrap);
+  const { taper } = norm(wrap);
+  if (!Number.isFinite(r) || !taper) return r;
+  return r * Math.max(0.25, 1 + (taper * along) / (2 * r));
+}
+
 /**
  * Where a stencil point lands once wrapped, and how visible it is: 1 facing
  * the camera, fading as the skin turns away at the sides, 0 round the back.
+ * Nothing past the limb's edges is visible.
  */
 export function wrapAt(p: Pt, wrap: Wrap | number): { pt: Pt; seen: number } {
-  const { curve, angle, aspect } = norm(wrap);
-  if (curve < 1e-3) return { pt: p, seen: 1 };
+  const { angle, aspect } = norm(wrap);
+  if (!Number.isFinite(limbRadius(wrap))) return { pt: p, seen: 1 };
   // Centred, in width units for both axes.
   const X = p.x - 0.5;
   const Y = (p.y - 0.5) * aspect;
   const c = Math.cos(angle), s = Math.sin(angle);
   const across = X * c + Y * s;
   const along = -X * s + Y * c;
-  const r = limbRadius(wrap);
-  const t = across / r; // angle round the limb
+  const r = radiusAlong(wrap, along);
+  const t = Math.max(-Math.PI, Math.min(Math.PI, across / r)); // angle round the limb
   const wrapped = r * Math.sin(t);
   const facing = Math.cos(t);
   // Full strength on the front, fading steadily as the skin turns away.

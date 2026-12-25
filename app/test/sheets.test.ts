@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { alignmentMarks, layoutSheets, printable, sheetsHtml } from '../src/lib/sheets.ts';
-import { bendMesh, bendPoint, flatBend, GRID, wrapPoint } from '../src/lib/warp.ts';
+import { bendMesh, bendPoint, flatBend, GRID, radiusAlong, wrapAt, wrapPoint } from '../src/lib/warp.ts';
 
 const A4 = { name: 'A4', widthCm: 21, heightCm: 29.7 };
 
@@ -142,4 +142,19 @@ test('lettering arc warp: arch keeps the baseline length, dip keeps the letter t
   // On a dip the tops are kept apart (no crushing): the span near the top matches the arc length's chord.
   const topSpan = dip(50, -15).x - dip(-50, -15).x;
   assert.ok(topSpan > 0.85 * 2 * r * Math.sin(Math.PI / 4));
+});
+
+test('arm-sized wrap never draws past the arm edges, and the edges follow the taper', () => {
+  const wrap = { radius: 0.35, taper: 0.3, angle: 0, aspect: 1.2 };
+  assert.ok(radiusAlong(wrap, 0.5) > radiusAlong(wrap, -0.5));
+  for (let i = 0; i <= 20; i++) {
+    for (let j = 0; j <= 20; j++) {
+      const { pt, seen } = wrapAt({ x: i / 20, y: j / 20 }, wrap);
+      const along = (j / 20 - 0.5) * 1.2;
+      const edge = radiusAlong(wrap, along);
+      if (seen > 0) assert.ok(Math.abs(pt.x - 0.5) <= edge + 1e-9);
+    }
+  }
+  // The far sides of a design wider than the arm go round the back, out of sight.
+  assert.equal(wrapAt({ x: 0, y: 0.5 }, { radius: 0.2, angle: 0, aspect: 1 }).seen, 0);
 });
