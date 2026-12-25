@@ -9,6 +9,7 @@ import { useDraft } from '@/lib/draft';
 import { errorText } from '@/lib/errors';
 import { unlockStencil } from '@/lib/stencils';
 import { aiStencilsLeft, isSubscribed, useStencil, useStore } from '@/lib/store';
+import { backupAvailable } from '@/lib/sync';
 import type { Detail, StencilStyle } from '@/lib/types';
 
 export default function Preview() {
@@ -55,7 +56,7 @@ export default function Preview() {
   };
 
   const confirmDelete = () =>
-    Alert.alert('Delete this stencil?', 'It will be removed from this phone.', [
+    Alert.alert('Delete this stencil?', backupAvailable() ? 'It will be removed from your account, on every phone you use.' : 'It will be removed from this phone.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => { removeStencil(s.id); router.replace('/(tabs)'); } },
     ]);

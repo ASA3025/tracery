@@ -161,3 +161,16 @@ export function bendMesh(b: Bend, steps = 24, wrap: Wrap | number = 0) {
   }
   return { pos, uv, seen, indices, bounds: { x: minX, y: minY, w: maxX - minX, h: maxY - minY } };
 }
+
+type Size = { w: number; h: number };
+
+/**
+ * A photo that fills a box ("cover", centred) when the box changes size: how much bigger the photo
+ * is drawn (`k`), and where a point that sat on the old one lands on the new one.
+ */
+export function coverChange(photo: Size, from: Size, to: Size) {
+  const fit = (box: Size) => Math.max(box.w / photo.w, box.h / photo.h);
+  const k = fit(to) / fit(from);
+  const move = (p: Pt): Pt => ({ x: to.w / 2 + (p.x - from.w / 2) * k, y: to.h / 2 + (p.y - from.h / 2) * k });
+  return { k, move };
+}

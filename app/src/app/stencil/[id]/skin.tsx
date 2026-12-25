@@ -25,7 +25,7 @@ import { useStencil, useStore } from '@/lib/store';
 import { useLocalImage } from '@/lib/useLocalImage';
 import { colors, fonts } from '@/lib/theme';
 import type { Ink } from '@/lib/types';
-import { bendPoint, flatBend, GRID, isFlat, radiusAlong, wrapPoint, type Bend, type Pt, type Wrap } from '@/lib/warp';
+import { bendPoint, coverChange, flatBend, GRID, isFlat, radiusAlong, wrapPoint, type Bend, type Pt, type Wrap } from '@/lib/warp';
 
 type Mode = 'place' | 'bend' | 'measure';
 type Place = { x: number; y: number; scale: number; rot: number };
@@ -48,6 +48,7 @@ export default function SkinPreview() {
   const [place, setPlace] = useState<Place | null>(null);
   const [body, setBody] = useState<'flat' | 'round'>('flat'); // flat: back, chest; round: arm, leg (wraps)
   const [arm, setArm] = useState(30); // limb width on screen, 0–100 = 10–100% of the photo's width
+  const [limbTool, setLimbTool] = useState<'width' | 'direction' | 'shape'>('width'); // one slider at a time, so the photo stays big
   const [armTaper, setArmTaper] = useState(0); // −60–60: + = limb gets wider down the screen
   const [limb, setLimb] = useState(0); // which way the limb runs on screen, degrees clockwise from straight up
   const [taper, setTaper] = useState(0); // −100–100
@@ -176,6 +177,22 @@ export default function SkinPreview() {
   });
   const gesture = useSimultaneousGestures(pan, pinch, rotate);
 
+  /**
+   * The panel below grows and shrinks with its controls, so the photo's box changes size and crops the photo
+   * differently. Everything placed on the photo moves with it and stays on the same bit of skin.
+   */
+  const resize = (next: { w: number; h: number }) => {
+    if (next.w === box.w && next.h === box.h) return;
+    if (box.w && box.h && photo) {
+      const { k, move } = coverChange({ w: photo.width(), h: photo.height() }, box, next);
+      if (place) setPlace({ ...place, ...move(place), scale: (place.scale * k * box.w) / next.w });
+      if (ruler) setRuler([move(ruler[0]), move(ruler[1])]);
+      const armShare = ((0.1 + (0.9 * arm) / 100) * k * box.w) / next.w;
+      setArm(Math.max(0, Math.min(100, ((armShare - 0.1) / 0.9) * 100)));
+    }
+    setBox(next);
+  };
+
   if (!s) return <Redirect href="/(tabs)" />;
 
   // ---------- size from the ruler ----------
@@ -266,7 +283,7 @@ export default function SkinPreview() {
         </View>
       ) : (
         <GestureDetector gesture={gesture}>
-          <View style={styles.stage} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+          <View style={styles.stage} onLayout={(e) => resize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
             {box.w ? (
               <Canvas ref={canvasRef} style={StyleSheet.absoluteFill}>
                 {photo ? <SkImageView image={photo} x={0} y={0} width={box.w} height={box.h} fit="cover" /> : null}
@@ -329,30 +346,34 @@ export default function SkinPreview() {
                 value={body}
                 onChange={setBody}
               />
-              <T.Small>
-                {body === 'flat'
-                  ? 'Lies flat, as on a back, chest or ribs. Preview only.'
-                  : 'Wraps round the limb and out of sight at its edges. For a shoulder, make it wide. Preview only.'}
-              </T.Small>
-              {body === 'round' ? (
+              {body === 'flat' ? (
+                <T.Small>Lies flat, as on a back, chest or ribs. Preview only.</T.Small>
+              ) : (
                 <>
-                  <View style={styles.rowBetween}>
-                    <T.Label>Limb width</T.Label>
-                    <T.Small>Match the yellow lines to its edges</T.Small>
-                  </View>
-                  <Slider value={arm} min={0} max={100} onChange={setArm} label="Limb width" />
-                  <View style={styles.rowBetween}>
-                    <T.Label>Limb direction</T.Label>
-                    <T.Small>Turn until the lines run along it</T.Small>
-                  </View>
-                  <Slider value={limb} min={-90} max={90} onChange={setLimb} label="Limb direction" />
-                  <View style={styles.rowBetween}>
-                    <T.Label>Limb shape</T.Label>
-                    <T.Small>{armTaper === 0 ? 'Same width all the way' : armTaper > 0 ? 'Wider towards the bottom' : 'Wider towards the top'}</T.Small>
-                  </View>
-                  <Slider value={armTaper} min={-60} max={60} onChange={setArmTaper} label="Limb shape" />
+                  <Segmented<'width' | 'direction' | 'shape'>
+                    options={['width', 'direction', 'shape']}
+                    labels={{ width: 'Width', direction: 'Direction', shape: 'Shape' }}
+                    value={limbTool}
+                    onChange={setLimbTool}
+                  />
+                  {limbTool === 'width' ? (
+                    <>
+                      <T.Small>Match the yellow lines to the limb’s edges. For a shoulder, go wide.</T.Small>
+                      <Slider value={arm} min={0} max={100} onChange={setArm} label="Limb width" />
+                    </>
+                  ) : limbTool === 'direction' ? (
+                    <>
+                      <T.Small>Turn the lines until they run along the limb.</T.Small>
+                      <Slider value={limb} min={-90} max={90} onChange={setLimb} label="Limb direction" />
+                    </>
+                  ) : (
+                    <>
+                      <T.Small>{armTaper === 0 ? 'Same width all the way. Slide if one end is wider.' : armTaper > 0 ? 'Wider towards the bottom.' : 'Wider towards the top.'}</T.Small>
+                      <Slider value={armTaper} min={-60} max={60} onChange={setArmTaper} label="Limb shape" />
+                    </>
+                  )}
                 </>
-              ) : null}
+              )}
             </>
           ) : null}
           {mode === 'bend' ? (
