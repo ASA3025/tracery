@@ -44,8 +44,9 @@ export default function SkinPreview() {
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<Mode>('place');
   const [place, setPlace] = useState<Place | null>(null);
-  const [arm, setArm] = useState(0); // arm width on screen, 0 = flat (no wrap), 1–100 = 10–100% of the photo's width
-  const [armTaper, setArmTaper] = useState(0); // −60–60: + = arm gets wider down the screen
+  const [body, setBody] = useState<'flat' | 'round'>('flat'); // flat: back, chest; round: arm, leg (wraps)
+  const [arm, setArm] = useState(30); // limb width on screen, 0–100 = 10–100% of the photo's width
+  const [armTaper, setArmTaper] = useState(0); // −60–60: + = limb gets wider down the screen
   const [limb, setLimb] = useState(0); // which way the limb runs on screen, degrees clockwise from straight up
   const [taper, setTaper] = useState(0); // −100–100
   const [handles, setHandles] = useState<Pt[]>(flatBend().handles);
@@ -75,8 +76,8 @@ export default function SkinPreview() {
     return { x: (dx * c - dy * sn) / (baseW * p.scale), y: (dx * sn + dy * c) / (baseH * p.scale) };
   };
   // The wrap squeezes across the limb, which runs at `limb` on screen whatever way the stencil is turned.
-  // The arm's size is set on screen (match the yellow lines to it), so resizing the stencil doesn't resize the arm.
-  const armW = arm > 0 ? box.w * (0.1 + (0.9 * arm) / 100) : 0;
+  // The limb's size is set on screen (match the yellow lines to it), so resizing the stencil doesn't resize the limb.
+  const armW = body === 'round' ? box.w * (0.1 + (0.9 * arm) / 100) : 0;
   const unitW = baseW * p.scale;
   const wrap: Wrap = {
     radius: armW && unitW ? armW / 2 / unitW : 0,
@@ -85,13 +86,13 @@ export default function SkinPreview() {
     aspect: baseW ? baseH / baseW : 1,
   };
   const handleAt = (i: number, j: number) => toScreen(wrapPoint(bendPoint(bend, i / (GRID - 1), j / (GRID - 1)), wrap));
-  /** Guide lines while wrapping: the middle of the limb and its two sides (match those to the arm's edges). */
+  /** Guide lines while wrapping: the middle of the limb and its two sides (match those to the limb's edges). */
   const limbLines = (() => {
     const len = Math.max(box.w, box.h);
     const a = (limb * Math.PI) / 180;
     const d = { x: Math.sin(a) * len, y: -Math.cos(a) * len };
     const side = { x: Math.cos(a), y: Math.sin(a) };
-    // Each edge follows the arm's taper: its distance from the middle at the two far ends.
+    // Each edge follows the limb's taper: its distance from the middle at the two far ends.
     const edge = (sign: number, k: number) => {
       const r = unitW ? radiusAlong(wrap, (-k * len) / unitW) * unitW : 0;
       return { x: p.x + k * d.x + side.x * r * sign, y: p.y + k * d.y + side.y * r * sign };
@@ -270,7 +271,7 @@ export default function SkinPreview() {
                     <Picture picture={picture} />
                   </Group>
                 ) : null}
-                {mode === 'place' && arm > 0 ? (
+                {mode === 'place' && armW > 0 ? (
                   <Group>
                     {limbLines.map(([a, b], k) => (
                       <Line key={k} p1={a} p2={b} color={k ? 'rgba(255,216,77,0.8)' : 'rgba(255,255,255,0.5)'} strokeWidth={2} />
@@ -318,23 +319,34 @@ export default function SkinPreview() {
                   ))}
                 </View>
               </View>
-              <View style={styles.rowBetween}>
-                <T.Label>Wrap round arm</T.Label>
-                <T.Small>{arm === 0 ? 'Off · preview only' : 'Match the yellow lines to the arm'}</T.Small>
-              </View>
-              <Slider value={arm} min={0} max={100} onChange={setArm} label="Arm width" />
-              {arm > 0 ? (
+              <Segmented<'flat' | 'round'>
+                options={['flat', 'round']}
+                labels={{ flat: 'Flat · back, chest', round: 'Round · arm, leg' }}
+                value={body}
+                onChange={setBody}
+              />
+              <T.Small>
+                {body === 'flat'
+                  ? 'Lies flat, as on a back, chest or ribs. Preview only.'
+                  : 'Wraps round the limb and out of sight at its edges. For a shoulder, make it wide. Preview only.'}
+              </T.Small>
+              {body === 'round' ? (
                 <>
                   <View style={styles.rowBetween}>
+                    <T.Label>Limb width</T.Label>
+                    <T.Small>Match the yellow lines to its edges</T.Small>
+                  </View>
+                  <Slider value={arm} min={0} max={100} onChange={setArm} label="Limb width" />
+                  <View style={styles.rowBetween}>
                     <T.Label>Limb direction</T.Label>
-                    <T.Small>Turn until the lines run along the arm</T.Small>
+                    <T.Small>Turn until the lines run along it</T.Small>
                   </View>
                   <Slider value={limb} min={-90} max={90} onChange={setLimb} label="Limb direction" />
                   <View style={styles.rowBetween}>
-                    <T.Label>Arm shape</T.Label>
+                    <T.Label>Limb shape</T.Label>
                     <T.Small>{armTaper === 0 ? 'Same width all the way' : armTaper > 0 ? 'Wider towards the bottom' : 'Wider towards the top'}</T.Small>
                   </View>
-                  <Slider value={armTaper} min={-60} max={60} onChange={setArmTaper} label="Arm shape" />
+                  <Slider value={armTaper} min={-60} max={60} onChange={setArmTaper} label="Limb shape" />
                 </>
               ) : null}
             </>
