@@ -53,6 +53,10 @@ export default function Lettering() {
   const shown = spec.text.trim() ? spec : { ...spec, text: SAMPLE };
   const info = LETTERING_FONTS.find((f) => f.id === spec.font)!;
   const lines = spec.text.split('\n').length;
+  // Characters the font can't draw (emoji, other scripts) are left out: say so.
+  const tf = useTypeface(spec.font);
+  const check = useMemo(() => (tf && spec.text.trim() ? buildLettering(tf, { ...spec, text: spec.text.trim() }) : null), [tf, spec]);
+  const nothingDrawable = !!tf && !!spec.text.trim() && !check;
 
   const save = async () => {
     if (!spec.text.trim()) return setError('Type your lettering first: a name, a date, a word or a short quote.');
@@ -72,7 +76,7 @@ export default function Lettering() {
     <Screen
       scroll
       error={error}
-      footer={<Button title="Make lettering stencil" loading={busy} disabled={!spec.text.trim()} onPress={save} />}
+      footer={<Button title="Make lettering stencil" loading={busy} disabled={!spec.text.trim() || nothingDrawable} onPress={save} />}
     >
       <TopBar title="Lettering" onBack={goBackOrHome} right={<Pill tone="muted">No AI credit used</Pill>} />
 
@@ -92,7 +96,12 @@ export default function Lettering() {
         style={styles.input}
         accessibilityLabel="Lettering text"
       />
-      <T.Small>{lines > 1 ? `${lines} lines` : 'Press return for a second line (up to 4).'} Set the size on skin when you print.</T.Small>
+      <T.Small>{lines > 1 ? `${lines} lines.` : 'Press return for a second line (up to 4).'} Set the size on skin when you print.</T.Small>
+      {nothingDrawable ? (
+        <T.Small style={{ color: colors.danger }}>This font can&apos;t draw those characters. Try another font.</T.Small>
+      ) : check?.missing ? (
+        <T.Small style={{ color: colors.danger }}>This font can&apos;t draw some of those characters, so they&apos;re left out.</T.Small>
+      ) : null}
 
       <Card style={{ gap: 12 }}>
         <View style={styles.rowBetween}>
