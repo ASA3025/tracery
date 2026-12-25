@@ -98,7 +98,7 @@ export default function Settings() {
       <Group title="Printing">
         <Row label="Units" right={<View style={{ width: 120 }}><Segmented<Units> options={['cm', 'in']} value={settings.units} onChange={(u) => update({ units: u })} /></View>} />
         <Row label="Default paper" value={settings.paper} onPress={() => pick<Paper>('Default paper', ['A4', 'Letter', 'Thermal'], (v) => update({ paper: v }))} />
-        <Row label="Mirror for transfer" right={<Toggle label="Mirror for transfer" value={settings.mirror} onChange={(mirror) => update({ mirror })} />} />
+        <Row label="Mirror inkjet prints" right={<Toggle label="Mirror inkjet prints" value={settings.mirror} onChange={(mirror) => update({ mirror })} />} />
       </Group>
 
       <Group title="App">
