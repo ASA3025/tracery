@@ -3,7 +3,6 @@ import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { LengthStepper } from '@/components/LengthStepper';
 import { Button, Card, Chip, Pill, Screen, Segmented, T, Toggle, TopBar } from '@/components/ui';
 import {
   exportPixels, exportStencil, formatLength, heightFor, MARGIN_CM, MAX_WIDTH_CM, oneSheetWidthCm, PAPER_CM, PRINTERS, printInk,
@@ -13,6 +12,7 @@ import { INKS } from '@/lib/render';
 import { useStencil, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 import type { ExportFormat, Ink, Paper, Printer, Units } from '@/lib/types';
+import { LengthStepper } from '@/components/LengthStepper';
 
 const STAGE_W = 300;
 /** Typical widths for common placements, as a starting point. */
