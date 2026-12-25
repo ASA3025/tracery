@@ -1,0 +1,26 @@
+# Builds the signed iPhone app on GitHub's Macs, for when Expo's free monthly builds run out.
+# Started by hand: Actions > iPhone build > Run workflow. Needs the EXPO_TOKEN repository secret.
+# Signing files come from Expo. The .ipa is kept for a day, then sent to TestFlight with `eas submit --path`.
+name: iPhone build
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: ios-build
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: sudo xcode-select -s /Applications/Xcode_27.2.app
+      - run: npm ci
+      - run: npm install --global eas-cli@28.5.0
+      - run: eas build --local --platform ios --profile production --non-interactive --output "$RUNNER_TEMP/tracery.ipa"
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with: { name: tracery-ipa, path: '${{ runner.temp }}/tracery.ipa', retention-days: 1, if-no-files-found: error }
