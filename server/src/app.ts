@@ -34,7 +34,7 @@ export function createApp(deps: AppDeps = {}) {
     return c.json({ error: 'Something went wrong on our side. Please try again.' }, 500);
   });
 
-  app.get('/health', (c) => c.json({ ok: true, ai: aiConfigured() }));
+  app.get('/health', (c) => c.json({ ok: true, ai: aiConfigured(), mail: mailReady() }));
 
   // ---------- auth ----------
   const session = async (c: Context<Env>, user: User) => c.json({ token: await issueToken(user.id), account: publicAccount(user) });
@@ -87,6 +87,15 @@ export function createApp(deps: AppDeps = {}) {
     return list.length >= 10;
   };
   const failed = (email: string) => failures.set(email, [...(failures.get(email) ?? []), Date.now()]);
+  /** At most 3 emailed codes per address per 15 minutes, so nobody can flood an inbox or use up our daily emails. */
+  const codesSent = new Map<string, number[]>();
+  const tooManyCodes = (email: string) => {
+    const now = Date.now();
+    const list = (codesSent.get(email) ?? []).filter((t) => now - t < 15 * 60_000);
+    if (list.length >= 3) return true;
+    codesSent.set(email, [...list, now]);
+    return false;
+  };
   const passwordProblem = (password: unknown) =>
     typeof password !== 'string' || password.length < PASSWORD_MIN || password.length > 200
       ? `Use a password of at least ${PASSWORD_MIN} characters`
@@ -126,6 +135,8 @@ export function createApp(deps: AppDeps = {}) {
     const email = normaliseEmail((await c.req.json<{ email?: string }>()).email ?? '');
     if (!validEmail(email)) return c.json({ error: 'Enter a valid email address' }, 400);
     if (!mailReady()) return c.json({ error: 'Password reset by email is not switched on yet. Email hello@gettracery.com and we will sort it.' }, 503);
+    // Counted for every address, with or without an account, so the limit gives nothing away either.
+    if (tooManyCodes(email)) return c.json({ error: 'We have already sent a few codes. Check your junk folder, or wait 15 minutes and try again.' }, 429);
     const user = users.byEmail(email);
     // Same answer whether or not the account exists, so this can't be used to find out who has one.
     if (user) {
