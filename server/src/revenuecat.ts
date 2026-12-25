@@ -15,7 +15,6 @@ type RcEvent = {
   original_app_user_id?: string;
   aliases?: string[];
   product_id?: string;
-  new_product_id?: string;
   expiration_at_ms?: number | null;
   transaction_id?: string;
 };
@@ -40,15 +39,14 @@ export function handleRevenueCatEvent(e: RcEvent): 'ok' | 'duplicate' | 'ignored
   switch (e.type) {
     case 'INITIAL_PURCHASE':
     case 'RENEWAL':
-    case 'UNCANCELLATION':
-    case 'SUBSCRIPTION_EXTENDED':
       if (plan) startPeriod(user, plan, iso(e.expiration_at_ms));
       return 'ok';
-    case 'PRODUCT_CHANGE': {
-      const next = e.new_product_id ? planForProduct(e.new_product_id) : null;
-      if (next) changePlan(user, next, iso(e.expiration_at_ms));
+    case 'UNCANCELLATION':
+    case 'SUBSCRIPTION_EXTENDED':
+      // Same period, still running: no new allowance (or cancelling and un-cancelling would refill it).
+      if (plan && !user.plan) startPeriod(user, plan, iso(e.expiration_at_ms));
+      else if (user.plan && e.expiration_at_ms) users.update(user.id, { period_end: iso(e.expiration_at_ms) });
       return 'ok';
-    }
     case 'NON_RENEWING_PURCHASE':
       if (e.product_id?.split(':')[0] === TOP_UP.productId && markTopUpOnce(e.transaction_id ?? e.id, user.id)) {
         addTopUp(user, TOP_UP.stencils);
@@ -59,6 +57,8 @@ export function handleRevenueCatEvent(e: RcEvent): 'ok' | 'duplicate' | 'ignored
       return 'ok';
     default:
       // CANCELLATION (still active until expiry), BILLING_ISSUE, TEST, TRANSFER…: nothing to change yet.
+      // PRODUCT_CHANGE only announces a change: an upgrade comes with its own RENEWAL straight away, and a
+      // downgrade keeps the plan already paid for until the RENEWAL at the end of the month.
       return 'ignored';
   }
 }

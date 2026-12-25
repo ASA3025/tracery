@@ -4,10 +4,12 @@ import { Alert, StyleSheet, View } from 'react-native';
 
 import { CollectionPicker } from '@/components/CollectionPicker';
 import { BeforeAfter, StencilView } from '@/components/StencilView';
-import { Button, Chip, IconButton, Pill, Screen, T, TopBar } from '@/components/ui';
+import { Button, Chip, IconButton, Pill, Screen, T, TopBar, useScreenError } from '@/components/ui';
 import { useDraft } from '@/lib/draft';
+import { errorText } from '@/lib/errors';
 import { unlockStencil } from '@/lib/stencils';
 import { aiStencilsLeft, isSubscribed, useStencil, useStore } from '@/lib/store';
+import { backupAvailable } from '@/lib/sync';
 import type { Detail, StencilStyle } from '@/lib/types';
 
 export default function Preview() {
@@ -16,6 +18,7 @@ export default function Preview() {
   const account = useStore((st) => st.account);
   const removeStencil = useStore((st) => st.removeStencil);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useScreenError();
   const [picking, setPicking] = useState(false);
   const allCollections = useStore((st) => st.collections);
   const collectionNames = allCollections.filter((c) => s?.collections?.includes(c.id)).map((c) => c.name);
@@ -41,18 +44,19 @@ export default function Preview() {
 
   const unlock = async () => {
     if (!subscribed) return router.push({ pathname: '/paywall', params: { unlock: s.id } });
+    setError(null);
     setBusy(true);
     try {
       await unlockStencil(s.id);
     } catch (e) {
-      Alert.alert('Could not unlock', (e as Error).message);
+      setError(`Could not unlock. ${errorText(e)}`);
     } finally {
       setBusy(false);
     }
   };
 
   const confirmDelete = () =>
-    Alert.alert('Delete this stencil?', 'It will be removed from this phone.', [
+    Alert.alert('Delete this stencil?', backupAvailable() ? 'It will be removed from your account, on every phone you use.' : 'It will be removed from this phone.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => { removeStencil(s.id); router.replace('/(tabs)'); } },
     ]);
@@ -60,6 +64,7 @@ export default function Preview() {
   return (
     <Screen
       scroll
+      error={error}
       footer={
         s.unlocked ? (
           <>

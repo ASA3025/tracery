@@ -9,11 +9,13 @@ import { File, Paths } from 'expo-file-system';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture, usePinchGesture, useRotationGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
 
+import { LengthStepper } from '@/components/LengthStepper';
 import Slider from '@/components/Slider';
-import { Button, Screen, Segmented, T, TopBar } from '@/components/ui';
+import { Button, Screen, Segmented, T, TopBar, useScreenError } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { copyInto, writeBase64 } from '@/lib/files';
 import { newId } from '@/lib/id';
 import { formatLength } from '@/lib/print';
@@ -23,7 +25,7 @@ import { useStencil, useStore } from '@/lib/store';
 import { useLocalImage } from '@/lib/useLocalImage';
 import { colors, fonts } from '@/lib/theme';
 import type { Ink } from '@/lib/types';
-import { bendPoint, flatBend, GRID, isFlat, limbRadius, wrapPoint, type Bend, type Pt } from '@/lib/warp';
+import { bendPoint, coverChange, flatBend, GRID, isFlat, radiusAlong, wrapPoint, type Bend, type Pt, type Wrap } from '@/lib/warp';
 
 type Mode = 'place' | 'bend' | 'measure';
 type Place = { x: number; y: number; scale: number; rot: number };
@@ -44,7 +46,10 @@ export default function SkinPreview() {
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<Mode>('place');
   const [place, setPlace] = useState<Place | null>(null);
-  const [curve, setCurve] = useState(0); // 0–100, preview only
+  const [body, setBody] = useState<'flat' | 'round'>('flat'); // flat: back, chest; round: arm, leg (wraps)
+  const [arm, setArm] = useState(30); // limb width on screen, 0–100 = 10–100% of the photo's width
+  const [limbTool, setLimbTool] = useState<'width' | 'direction' | 'shape'>('width'); // one slider at a time, so the photo stays big
+  const [armTaper, setArmTaper] = useState(0); // −60–60: + = limb gets wider down the screen
   const [limb, setLimb] = useState(0); // which way the limb runs on screen, degrees clockwise from straight up
   const [taper, setTaper] = useState(0); // −100–100
   const [handles, setHandles] = useState<Pt[]>(flatBend().handles);
@@ -52,6 +57,7 @@ export default function SkinPreview() {
   const [ruler, setRuler] = useState<[Pt, Pt] | null>(null);
   const [rulerCm, setRulerCm] = useState(8);
   const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useScreenError(8000); // it floats over the canvas, so it can't stay
 
   const drag = useRef<{ kind: 'handle' | 'ruler'; index: number } | null>(null);
   const start = useRef<Place | null>(null);
@@ -74,19 +80,30 @@ export default function SkinPreview() {
     return { x: (dx * c - dy * sn) / (baseW * p.scale), y: (dx * sn + dy * c) / (baseH * p.scale) };
   };
   // The wrap squeezes across the limb, which runs at `limb` on screen whatever way the stencil is turned.
-  const wrap = { curve: curve / 100, angle: (limb * Math.PI) / 180 - p.rot, aspect: baseW ? baseH / baseW : 1 };
+  // The limb's size is set on screen (match the yellow lines to it), so resizing the stencil doesn't resize the limb.
+  const armW = body === 'round' ? box.w * (0.1 + (0.9 * arm) / 100) : 0;
+  const unitW = baseW * p.scale;
+  const wrap: Wrap = {
+    radius: armW && unitW ? armW / 2 / unitW : 0,
+    taper: armTaper / 100,
+    angle: (limb * Math.PI) / 180 - p.rot,
+    aspect: baseW ? baseH / baseW : 1,
+  };
   const handleAt = (i: number, j: number) => toScreen(wrapPoint(bendPoint(bend, i / (GRID - 1), j / (GRID - 1)), wrap));
-  /** Guide lines while wrapping: the middle of the limb and its two sides (match those to the arm's edges). */
+  /** Guide lines while wrapping: the middle of the limb and its two sides (match those to the limb's edges). */
   const limbLines = (() => {
     const len = Math.max(box.w, box.h);
     const a = (limb * Math.PI) / 180;
     const d = { x: Math.sin(a) * len, y: -Math.cos(a) * len };
     const side = { x: Math.cos(a), y: Math.sin(a) };
-    const R = limbRadius(wrap) * baseW * p.scale;
-    return [0, -R, R].filter(Number.isFinite).map((o) => {
-      const c = { x: p.x + side.x * o, y: p.y + side.y * o };
-      return [{ x: c.x - d.x, y: c.y - d.y }, { x: c.x + d.x, y: c.y + d.y }] as const;
-    });
+    // Each edge follows the limb's taper: its distance from the middle at the two far ends.
+    const edge = (sign: number, k: number) => {
+      const r = unitW ? radiusAlong(wrap, (-k * len) / unitW) * unitW : 0;
+      return { x: p.x + k * d.x + side.x * r * sign, y: p.y + k * d.y + side.y * r * sign };
+    };
+    const mid = [{ x: p.x - d.x, y: p.y - d.y }, { x: p.x + d.x, y: p.y + d.y }] as const;
+    if (!armW) return [mid];
+    return [mid, [edge(-1, -1), edge(-1, 1)] as const, [edge(1, -1), edge(1, 1)] as const];
   })();
 
   const picture = useMemo(() => {
@@ -97,10 +114,10 @@ export default function SkinPreview() {
     paint.setColorFilter(Skia.ColorFilter.MakeBlend(Skia.Color(INKS[ink].hex), BlendMode.SrcIn));
     paint.setAlphaf(0.88);
     paint.setBlendMode(BlendMode.Multiply);
-    drawBent(canvas, art, bend, -baseW / 2, -baseH / 2, baseW, baseH, paint, { curve: curve / 100, angle: wrap.angle, aspect: wrap.aspect });
+    drawBent(canvas, art, bend, -baseW / 2, -baseH / 2, baseW, baseH, paint, wrap);
     return rec.finishRecordingAsPicture();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [art, bend, baseW, baseH, curve, ink, wrap.angle]);
+  }, [art, bend, baseW, baseH, ink, wrap.radius, wrap.taper, wrap.angle]);
 
   // ---------- gestures ----------
   const pan = usePanGesture({
@@ -160,6 +177,22 @@ export default function SkinPreview() {
   });
   const gesture = useSimultaneousGestures(pan, pinch, rotate);
 
+  /**
+   * The panel below grows and shrinks with its controls, so the photo's box changes size and crops the photo
+   * differently. Everything placed on the photo moves with it and stays on the same bit of skin.
+   */
+  const resize = (next: { w: number; h: number }) => {
+    if (next.w === box.w && next.h === box.h) return;
+    if (box.w && box.h && photo) {
+      const { k, move } = coverChange({ w: photo.width(), h: photo.height() }, box, next);
+      if (place) setPlace({ ...place, ...move(place), scale: (place.scale * k * box.w) / next.w });
+      if (ruler) setRuler([move(ruler[0]), move(ruler[1])]);
+      const armShare = ((0.1 + (0.9 * arm) / 100) * k * box.w) / next.w;
+      setArm(Math.max(0, Math.min(100, ((armShare - 0.1) / 0.9) * 100)));
+    }
+    setBox(next);
+  };
+
   if (!s) return <Redirect href="/(tabs)" />;
 
   // ---------- size from the ruler ----------
@@ -169,7 +202,7 @@ export default function SkinPreview() {
   const pickPhoto = async (camera: boolean) => {
     if (camera) {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
-      if (!perm.granted) return Alert.alert('Camera access needed', 'Allow camera access in Settings to photograph the client’s skin.');
+      if (!perm.granted) return setError('Camera access is off. Turn it on for Tracery in your phone’s Settings to photograph the client’s skin.');
     }
     const res = camera
       ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 })
@@ -187,11 +220,12 @@ export default function SkinPreview() {
   };
 
   const run = async (key: string, fn: () => Promise<void>) => {
+    setError(null);
     setBusy(key);
     try {
       await fn();
     } catch (e) {
-      Alert.alert('Could not finish that', (e as Error).message);
+      setError(`Could not finish that. ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
@@ -235,7 +269,7 @@ export default function SkinPreview() {
   const rulerMid = ruler ? { x: (ruler[0].x + ruler[1].x) / 2, y: (ruler[0].y + ruler[1].y) / 2 } : null;
 
   return (
-    <Screen padded={false}>
+    <Screen padded={false} error={error}>
       <View style={{ paddingHorizontal: 24 }}>
         <TopBar title="Skin preview" onBack={() => router.back()} right={s.skinPhotoUri ? <Button variant="ghost" title="New photo" onPress={() => pickPhoto(true)} style={{ paddingHorizontal: 0 }} /> : undefined} />
       </View>
@@ -249,7 +283,7 @@ export default function SkinPreview() {
         </View>
       ) : (
         <GestureDetector gesture={gesture}>
-          <View style={styles.stage} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+          <View style={styles.stage} onLayout={(e) => resize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
             {box.w ? (
               <Canvas ref={canvasRef} style={StyleSheet.absoluteFill}>
                 {photo ? <SkImageView image={photo} x={0} y={0} width={box.w} height={box.h} fit="cover" /> : null}
@@ -258,7 +292,7 @@ export default function SkinPreview() {
                     <Picture picture={picture} />
                   </Group>
                 ) : null}
-                {mode === 'place' && curve > 0 ? (
+                {mode === 'place' && armW > 0 ? (
                   <Group>
                     {limbLines.map(([a, b], k) => (
                       <Line key={k} p1={a} p2={b} color={k ? 'rgba(255,216,77,0.8)' : 'rgba(255,255,255,0.5)'} strokeWidth={2} />
@@ -306,20 +340,40 @@ export default function SkinPreview() {
                   ))}
                 </View>
               </View>
-              <View style={styles.rowBetween}>
-                <T.Label>Wrap round limb</T.Label>
-                <T.Small>{curve === 0 ? 'Flat · preview only' : 'Yellow lines = edges of the arm'}</T.Small>
-              </View>
-              <Slider value={curve} min={0} max={100} onChange={setCurve} label="Wrap round limb" />
-              {curve > 0 ? (
+              <Segmented<'flat' | 'round'>
+                options={['flat', 'round']}
+                labels={{ flat: 'Flat · back, chest', round: 'Round · arm, leg' }}
+                value={body}
+                onChange={setBody}
+              />
+              {body === 'flat' ? (
+                <T.Small>Lies flat, as on a back, chest or ribs. Preview only.</T.Small>
+              ) : (
                 <>
-                  <View style={styles.rowBetween}>
-                    <T.Label>Limb direction</T.Label>
-                    <T.Small>Turn until the lines run along the arm</T.Small>
-                  </View>
-                  <Slider value={limb} min={-90} max={90} onChange={setLimb} label="Limb direction" />
+                  <Segmented<'width' | 'direction' | 'shape'>
+                    options={['width', 'direction', 'shape']}
+                    labels={{ width: 'Width', direction: 'Direction', shape: 'Shape' }}
+                    value={limbTool}
+                    onChange={setLimbTool}
+                  />
+                  {limbTool === 'width' ? (
+                    <>
+                      <T.Small>Match the yellow lines to the limb’s edges. For a shoulder, go wide.</T.Small>
+                      <Slider value={arm} min={0} max={100} onChange={setArm} label="Limb width" />
+                    </>
+                  ) : limbTool === 'direction' ? (
+                    <>
+                      <T.Small>Turn the lines until they run along the limb.</T.Small>
+                      <Slider value={limb} min={-90} max={90} onChange={setLimb} label="Limb direction" />
+                    </>
+                  ) : (
+                    <>
+                      <T.Small>{armTaper === 0 ? 'Same width all the way. Slide if one end is wider.' : armTaper > 0 ? 'Wider towards the bottom.' : 'Wider towards the top.'}</T.Small>
+                      <Slider value={armTaper} min={-60} max={60} onChange={setArmTaper} label="Limb shape" />
+                    </>
+                  )}
                 </>
-              ) : null}
+              )}
             </>
           ) : null}
           {mode === 'bend' ? (
@@ -338,11 +392,7 @@ export default function SkinPreview() {
               <T.Small>Drag the yellow ends across something you know on the photo, like the wrist or a ruler on the skin, and set its length.</T.Small>
               <View style={styles.rowBetween}>
                 <T.Label>Yellow line is</T.Label>
-                <View style={styles.stepper}>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Shorter" onPress={() => setRulerCm((v) => Math.max(1, Math.round((v - 0.5) * 10) / 10))} style={styles.stepBtn}><Text style={styles.stepText}>−</Text></Pressable>
-                  <Text style={styles.stepValue}>{formatLength(rulerCm, settings.units)}</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Longer" onPress={() => setRulerCm((v) => Math.round((v + 0.5) * 10) / 10)} style={styles.stepBtn}><Text style={styles.stepText}>+</Text></Pressable>
-                </View>
+                <LengthStepper label="Yellow line" smallerLabel="Shorter" biggerLabel="Longer" value={rulerCm} units={settings.units} min={1} max={100} onChange={setRulerCm} />
               </View>
               {realWidthCm ? (
                 <Button variant="secondary" title={`Print at this size (${formatLength(realWidthCm, settings.units)})`} onPress={() => { updateStencil(s.id, { widthCm: Math.round(realWidthCm * 10) / 10 }); router.push(`/stencil/${s.id}/print`); }} />
@@ -372,8 +422,4 @@ const styles = StyleSheet.create({
   swatchOn: { borderColor: colors.bone },
   badge: { fontFamily: fonts.semibold, fontSize: 12, color: colors.ink, backgroundColor: '#FFD84D', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, overflow: 'hidden' },
   sizeBadge: { position: 'absolute', top: 12, alignSelf: 'center' },
-  stepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  stepBtn: { width: 40, height: 40, borderRadius: 12, borderWidth: 1, borderColor: colors.borderStrong, alignItems: 'center', justifyContent: 'center' },
-  stepText: { fontFamily: fonts.semibold, fontSize: 20, color: colors.bone },
-  stepValue: { fontFamily: fonts.semibold, fontSize: 15, color: colors.bone, minWidth: 64, textAlign: 'center' },
 });

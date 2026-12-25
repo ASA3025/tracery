@@ -4,11 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Animated, Easing, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
-import { Button, Card, Screen, T, TopBar } from '@/components/ui';
+import { Button, Card, ErrorText, Screen, T, TopBar } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { useDraft } from '@/lib/draft';
-import { makeStencil } from '@/lib/stencils';
-import { useStore } from '@/lib/store';
+import { errorText } from '@/lib/errors';
+import { cancelStencil, makeStencil, newRequestId, StillWorking } from '@/lib/stencils';
+import { isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 
 const STEPS = ['Found the subject', 'Mapped the edges', 'Cleaning up lines', 'Sizing for print'];
@@ -17,6 +18,9 @@ export default function Generating() {
   const draft = useDraft();
   const [step, setStep] = useState(0);
   const cancelled = useRef(false);
+  /** Why it stopped. `late`: the server is still at it, so the stencil will turn up in the Library. */
+  const [stopped, setStopped] = useState<{ message: string; late: boolean } | null>(null);
+  const [requestId] = useState(newRequestId);
   const scan = useRef(new Animated.Value(0)).current;
   const setOnboarded = useStore((s) => s.setOnboarded);
 
@@ -46,7 +50,7 @@ export default function Generating() {
       detail: draft.detail,
       subject: draft.subject,
       category: draft.category,
-    })
+    }, requestId)
       .then((s) => {
         if (!alive || cancelled.current) return;
         setOnboarded(true);
@@ -55,13 +59,16 @@ export default function Generating() {
       .catch((e: Error) => {
         if (!alive || cancelled.current) return;
         if (e instanceof ApiError && e.code === 'no_credits') {
+          const subscribed = isSubscribed(useStore.getState().account);
           Alert.alert('Out of AI stencils', e.message, [
             { text: 'Not now', style: 'cancel', onPress: () => router.back() },
-            { text: 'See plans', onPress: () => router.replace('/paywall') },
+            subscribed
+              ? { text: 'Top up', onPress: () => router.replace('/(tabs)/account') }
+              : { text: 'See plans', onPress: () => router.replace('/paywall') },
           ]);
           return;
         }
-        Alert.alert('That one didn’t work', e.message, [{ text: 'OK', onPress: () => router.back() }]);
+        setStopped({ message: errorText(e), late: e instanceof StillWorking });
       });
     return () => {
       alive = false;
@@ -72,17 +79,45 @@ export default function Generating() {
 
   if (!draft.photoUri) return <Redirect href="/new" />;
 
+  const cancel = () => {
+    cancelled.current = true;
+    // If this fails (no connection) the stencil still turns up in the Library.
+    cancelStencil(requestId).catch(() => undefined);
+    router.back();
+  };
+
   const title = `${draft.subject ?? 'Your photo'} · ${draft.style === 'outline' ? 'Outline' : 'Shaded'}`;
   const translateY = scan.interpolate({ inputRange: [0, 1], outputRange: [0, 246] });
 
+  if (stopped) {
+    return (
+      <Screen
+        footer={
+          stopped.late
+            ? <Button title="Go to Library" onPress={() => router.replace('/(tabs)')} />
+            : <Button title="Go back" onPress={() => router.back()} />
+        }
+      >
+        <TopBar left={<View />} title={title} />
+        <View style={styles.frame}>
+          <Image source={{ uri: draft.photoUri }} contentFit="cover" style={[StyleSheet.absoluteFill, { opacity: 0.55 }]} />
+        </View>
+        <View style={{ gap: 6 }}>
+          <T.Title accessibilityRole="header">{stopped.late ? 'Not finished yet' : 'That one didn’t work'}</T.Title>
+          {stopped.late ? <T.Body>{stopped.message}</T.Body> : <ErrorText style={{ fontSize: 15, lineHeight: 22 }}>{stopped.message}</ErrorText>}
+        </View>
+      </Screen>
+    );
+  }
+
   return (
     <Screen
-      footer={<T.Small style={{ textAlign: 'center' }}>Every photo works, portraits too. If something goes wrong, you aren&apos;t charged.</T.Small>}
+      footer={<T.Small style={{ textAlign: 'center' }}>Every photo works, portraits too. You can leave the app: your stencil keeps going and lands in your Library. If something goes wrong, you aren&apos;t charged.</T.Small>}
     >
       <TopBar
         left={<View />}
         title={title}
-        right={<Button variant="ghost" title="Cancel" onPress={() => { cancelled.current = true; router.back(); }} style={{ paddingHorizontal: 0 }} />}
+        right={<Button variant="ghost" title="Cancel" onPress={cancel} style={{ paddingHorizontal: 0 }} />}
       />
       <View style={styles.frame}>
         <Image source={{ uri: draft.photoUri }} contentFit="cover" style={[StyleSheet.absoluteFill, { opacity: 0.55 }]} />

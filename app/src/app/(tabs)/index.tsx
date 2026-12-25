@@ -1,61 +1,28 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { ActionSheetIOS, Alert, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { NameModal } from '@/components/NameModal';
-
+import { StencilTile } from '@/components/StencilTile';
 import { Button, Card, Chip, IconButton, Screen, T, UsageMeter } from '@/components/ui';
+import { useCollectionEditor } from '@/components/useCollectionEditor';
 import { useDraft } from '@/lib/draft';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
 import { config } from '@/lib/config';
-import { colors, fonts } from '@/lib/theme';
-import type { Stencil } from '@/lib/types';
-
-const when = (t: number) => {
-  const d = new Date(t);
-  const today = new Date();
-  const days = Math.floor((today.setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400000);
-  if (days <= 0) return 'Today';
-  if (days === 1) return 'Yesterday';
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-};
+import { colors } from '@/lib/theme';
 
 export default function Library() {
   const stencils = useStore((s) => s.stencils);
   const account = useStore((s) => s.account);
-  const units = useStore((s) => s.settings.units);
   const collections = useStore((s) => s.collections);
-  const addCollection = useStore((s) => s.addCollection);
-  const renameCollection = useStore((s) => s.renameCollection);
-  const deleteCollection = useStore((s) => s.deleteCollection);
   const [filter, setFilter] = useState<string>('all');
-  const [naming, setNaming] = useState<{ id: string | null; name: string } | null>(null);
+  const { edit, create, modal } = useCollectionEditor({ onCreated: setFilter, onDeleted: () => setFilter('all') });
   const active = collections.find((c) => c.id === filter);
   const items = useMemo(
     () => (active ? stencils.filter((s) => s.collections?.includes(active.id)) : stencils),
     [stencils, active],
   );
 
-  const editCollection = (id: string, name: string) => {
-    const del = () =>
-      Alert.alert(`Delete "${name}"?`, 'The stencils stay in your library.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => { deleteCollection(id); setFilter('all'); } },
-      ]);
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions(
-        { title: name, options: ['Rename', 'Delete collection', 'Cancel'], destructiveButtonIndex: 1, cancelButtonIndex: 2 },
-        (i) => (i === 0 ? setNaming({ id, name }) : i === 1 ? del() : undefined),
-      );
-    } else {
-      Alert.alert(name, undefined, [
-        { text: 'Rename', onPress: () => setNaming({ id, name }) },
-        { text: 'Delete', style: 'destructive', onPress: del },
-        { text: 'Cancel', style: 'cancel' },
-      ]);
-    }
-  };
   const subscribed = isSubscribed(account);
 
   const startNew = () => {
@@ -67,7 +34,12 @@ export default function Library() {
     <Screen padded={false}>
       <View style={styles.header}>
         <T.Title accessibilityRole="header" style={{ fontSize: 28 }}>Library</T.Title>
-        <IconButton name="gear" label="Settings" onPress={() => router.push('/settings')} />
+        <View style={styles.headerIcons}>
+          {stencils.length > 0 || collections.length > 0 ? (
+            <IconButton name="search" label="Search" onPress={() => router.push({ pathname: '/collections', params: { focus: '1' } })} />
+          ) : null}
+          <IconButton name="gear" label="Settings" onPress={() => router.push('/settings')} />
+        </View>
       </View>
 
       <View style={{ paddingHorizontal: 24 }}>
@@ -82,12 +54,20 @@ export default function Library() {
         </Pressable>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters} style={{ flexGrow: 0 }}>
+      {collections.length > 0 ? (
+        <View style={styles.collectionsHead}>
+          <T.Label accessibilityRole="header">Collections</T.Label>
+          <Pressable accessibilityRole="button" accessibilityLabel="See all collections" hitSlop={12} onPress={() => router.push('/collections')}>
+            <T.Small style={{ color: colors.accentText }}>See all ({collections.length})</T.Small>
+          </Pressable>
+        </View>
+      ) : null}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters} style={{ flexGrow: 0, flexShrink: 0 }}>
         <Chip label="All" on={!active} onPress={() => setFilter('all')} />
         {collections.map((c) => (
-          <Chip key={c.id} label={c.name} on={c.id === filter} onPress={() => setFilter(c.id)} onLongPress={() => editCollection(c.id, c.name)} />
+          <Chip key={c.id} label={c.name} on={c.id === filter} onPress={() => setFilter(c.id)} onLongPress={() => edit(c)} />
         ))}
-        <Chip label="+ New collection" on={false} onPress={() => setNaming({ id: null, name: '' })} />
+        <Chip label="+ New collection" on={false} onPress={() => create()} />
       </ScrollView>
 
       {stencils.length === 0 ? (
@@ -104,7 +84,7 @@ export default function Library() {
           numColumns={2}
           columnWrapperStyle={{ gap: 12 }}
           contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24, gap: 12 }}
-          renderItem={({ item }) => <Tile s={item} units={units} />}
+          renderItem={({ item }) => <StencilTile s={item} />}
           ListEmptyComponent={
             <T.Small style={{ textAlign: 'center', marginTop: 24 }}>
               Nothing in {active?.name ?? 'this collection'} yet. Open a stencil and tap Add to collection.
@@ -113,44 +93,16 @@ export default function Library() {
         />
       )}
 
-      <NameModal
-        visible={naming !== null}
-        title={naming?.id ? 'Rename collection' : 'New collection'}
-        initial={naming?.name ?? ''}
-        placeholder="e.g. Flash sheet, Client: Sam, Roses"
-        onCancel={() => setNaming(null)}
-        onSave={(name) => {
-          if (naming?.id) renameCollection(naming.id, name);
-          else setFilter(addCollection(name));
-          setNaming(null);
-        }}
-      />
+      {modal}
     </Screen>
-  );
-}
-
-function Tile({ s, units }: { s: Stencil; units: 'cm' | 'in' }) {
-  const size = units === 'cm' ? `${s.widthCm.toFixed(0)} cm` : `${(s.widthCm / 2.54).toFixed(1)} in`;
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={s.name} onPress={() => router.push(`/stencil/${s.id}`)} style={styles.tile}>
-      <View style={styles.thumb}>
-        <Image source={{ uri: s.cleanUri ?? s.previewUri }} tintColor={colors.line} contentFit="contain" style={StyleSheet.absoluteFill} />
-        {!s.unlocked ? <Text style={styles.badge}>Preview</Text> : null}
-      </View>
-      <Text style={styles.name} numberOfLines={1}>{s.name}</Text>
-      <Text style={styles.meta}>{size} · {when(s.createdAt)}</Text>
-    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24 },
+  headerIcons: { flexDirection: 'row', gap: 14 },
+  collectionsHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, marginBottom: -6 },
   filters: { paddingHorizontal: 24, gap: 8 },
-  tile: { flex: 1, maxWidth: '50%', gap: 4 },
-  thumb: { aspectRatio: 0.85, borderRadius: 14, backgroundColor: colors.paper, overflow: 'hidden', marginBottom: 4 },
-  badge: { position: 'absolute', top: 8, left: 8, fontFamily: fonts.semibold, fontSize: 11, color: colors.bone, backgroundColor: 'rgba(15,14,13,0.75)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99, overflow: 'hidden' },
-  name: { fontFamily: fonts.semibold, fontSize: 14, color: colors.bone },
-  meta: { fontFamily: fonts.body, fontSize: 12, color: colors.subtle },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 40 },
   emptyArt: { width: 130, height: 150, borderRadius: 10, backgroundColor: colors.paper, overflow: 'hidden', marginBottom: 8 },
 });

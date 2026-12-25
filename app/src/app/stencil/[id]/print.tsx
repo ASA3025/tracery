@@ -1,22 +1,25 @@
 import { Image } from 'expo-image';
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Button, Card, Chip, Pill, Screen, Segmented, T, Toggle, TopBar } from '@/components/ui';
+import { Button, Card, Chip, Pill, Screen, Segmented, T, Toggle, TopBar, useScreenError } from '@/components/ui';
 import {
   exportPixels, exportStencil, formatLength, heightFor, MARGIN_CM, MAX_WIDTH_CM, oneSheetWidthCm, PAPER_CM, PRINTERS, printInk,
   printStencil, sheetsFor, type ExportOptions,
 } from '@/lib/print';
+import { errorText } from '@/lib/errors';
 import { INKS } from '@/lib/render';
 import { useStencil, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 import type { ExportFormat, Ink, Paper, Printer, Units } from '@/lib/types';
+import { LengthStepper } from '@/components/LengthStepper';
 
 const STAGE_W = 300;
 /** Typical widths for common placements, as a starting point. */
 const PLACEMENTS: [string, number][] = [['Wrist', 5], ['Forearm', 9], ['Calf', 12], ['Thigh', 16], ['Chest', 22], ['Back', 32]];
 const SHEET_W = 150;
+const MIN_WIDTH_CM = 2;
 
 export default function PrintScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -25,19 +28,26 @@ export default function PrintScreen() {
   const updateSettings = useStore((st) => st.updateSettings);
   const updateStencil = useStore((st) => st.updateStencil);
   const [busy, setBusy] = useState<string | null>(null);
-  const [mirror, setMirror] = useState(settings.mirror);
+  const [error, setError] = useScreenError();
+  // Thermal printers and tablets don't need flipping; inkjet stencil ink does.
+  const mirrorFor = (p: Printer) => p === 'inkjet' && settings.mirror;
+  const [mirror, setMirror] = useState(mirrorFor(settings.printer));
   const [format, setFormat] = useState<ExportFormat>('pdf');
   const [fourK, setFourK] = useState(false);
+  // While − or + is held: shown straight away, saved (and backed up) once on release.
+  const [liveCm, setLiveCm] = useState<number | null>(null);
   if (!s) return <Redirect href="/(tabs)" />;
 
   const { units, paper, printer, ink } = settings;
-  const width = Math.min(Math.max(2, s.widthCm), MAX_WIDTH_CM);
+  const width = Math.min(Math.max(MIN_WIDTH_CM, liveCm ?? s.widthCm), MAX_WIDTH_CM);
   const height = heightFor(s, width);
   const oneSheet = oneSheetWidthCm(s, paper);
   const layout = sheetsFor(s, width, paper);
   const sheets = layout.tiles.length;
-  const setWidth = (cm: number) => updateStencil(s.id, { widthCm: Math.round(Math.max(2, Math.min(MAX_WIDTH_CM, cm)) * 10) / 10 });
-  const step = units === 'cm' ? 0.5 : 0.635; // ¼ inch
+  const setWidth = (cm: number) => {
+    setLiveCm(null);
+    updateStencil(s.id, { widthCm: Math.max(MIN_WIDTH_CM, Math.min(MAX_WIDTH_CM, cm)) });
+  };
   const shownInk = printInk(ink, printer);
 
   const opts: ExportOptions = { widthCm: width, paper, mirror, ink, printer, resolution: fourK && format !== 'pdf' ? '4k' : 'standard' };
@@ -51,11 +61,12 @@ export default function PrintScreen() {
   const sheetH = ph * perCm;
 
   const run = async (key: string, fn: () => Promise<void>) => {
+    setError(null);
     setBusy(key);
     try {
       await fn();
     } catch (e) {
-      Alert.alert('Could not finish that', (e as Error).message);
+      setError(`Could not finish that. ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
@@ -64,6 +75,7 @@ export default function PrintScreen() {
   return (
     <Screen
       scroll
+      error={error}
       footer={
         <>
           <Button title={sheets > 1 ? `Print ${sheets} sheets at 100%` : 'Print at 100%'} loading={busy === 'print'} onPress={() => run('print', () => printStencil(s, opts))} />
@@ -103,6 +115,18 @@ export default function PrintScreen() {
         <Text style={styles.sizeTag}>
           {formatLength(width, units)} × {formatLength(height, units)}
         </Text>
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityLabel="Mirror for transfer"
+          accessibilityState={{ checked: mirror }}
+          onPress={() => setMirror(!mirror)}
+          style={[styles.mirrorTag, mirror && styles.mirrorTagOn]}
+        >
+          <Text style={[styles.mirrorText, mirror && styles.mirrorTextOn]}>
+            {mirror ? '⇋ Mirrored, so it reads right on skin · Tap to undo' : 'Not mirrored · Tap to mirror'}
+          </Text>
+        </Pressable>
+        {printer === 'thermal' ? <T.Small style={{ textAlign: 'center' }}>Black here because thermal printers use heat, not ink. It comes out purple on stencil paper.</T.Small> : null}
       </View>
 
       <Card>
@@ -111,11 +135,7 @@ export default function PrintScreen() {
             <T.Label>Width on skin</T.Label>
             <T.Small>{sheets > 1 ? `Splits across ${layout.cols} × ${layout.rows} ${paper} sheets with alignment marks` : 'Keeps proportions'}</T.Small>
           </View>
-          <View style={styles.stepper}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Smaller" onPress={() => setWidth(width - step)} style={styles.stepBtn}><Text style={styles.stepText}>−</Text></Pressable>
-            <Text style={styles.stepValue}>{formatLength(width, units)}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Bigger" onPress={() => setWidth(width + step)} style={styles.stepBtn}><Text style={styles.stepText}>+</Text></Pressable>
-          </View>
+          <LengthStepper label="Width on skin" value={width} units={units} min={MIN_WIDTH_CM} max={MAX_WIDTH_CM} onChange={setLiveCm} onCommit={setWidth} />
         </View>
         <View style={styles.chips}>
           {PLACEMENTS.map(([label, cm]) => (
@@ -131,7 +151,10 @@ export default function PrintScreen() {
 
       <Card>
         <T.Label>Printer</T.Label>
-        <Segmented<Printer> options={['thermal', 'inkjet', 'tablet']} labels={{ thermal: 'Thermal', inkjet: 'Inkjet', tablet: 'Tablet' }} value={printer} onChange={(p) => updateSettings({ printer: p })} />
+        <Segmented<Printer> options={['thermal', 'inkjet', 'tablet']} labels={{ thermal: 'Thermal', inkjet: 'Inkjet', tablet: 'Tablet' }} value={printer} onChange={(p) => {
+            updateSettings({ printer: p });
+            setMirror(mirrorFor(p));
+          }} />
         <T.Small>{PRINTERS[printer].note}</T.Small>
         <T.Label>Line colour</T.Label>
         <View style={styles.inks} accessibilityRole="radiogroup">
@@ -160,7 +183,7 @@ export default function PrintScreen() {
         <View style={styles.rowBetween}>
           <View style={{ flex: 1 }}>
             <T.Label>Mirror for transfer</T.Label>
-            <T.Small>Flip it so it reads the right way on skin</T.Small>
+            <T.Small>Flips the print so words and faces read the right way once it&apos;s on skin. Thermal printers already flip it, so it starts off for them and on for inkjet.</T.Small>
           </View>
           <Toggle label="Mirror for transfer" value={mirror} onChange={setMirror} />
         </View>
@@ -186,12 +209,12 @@ const styles = StyleSheet.create({
   stage: { alignItems: 'center', paddingVertical: 14, backgroundColor: colors.surface, borderRadius: 20, borderWidth: 1, borderColor: colors.border, gap: 10 },
   sheet: { backgroundColor: colors.white, borderRadius: 3, overflow: 'hidden' },
   sheetLabel: { position: 'absolute', right: 4, bottom: 3, fontFamily: fonts.semibold, fontSize: 9, color: colors.faint },
+  mirrorTag: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: colors.borderStrong },
+  mirrorTagOn: { borderColor: colors.accentSoft, backgroundColor: colors.surfaceAlt },
+  mirrorText: { fontFamily: fonts.medium, fontSize: 12, color: colors.boneDim },
+  mirrorTextOn: { color: colors.accentSoft },
   sizeTag: { fontFamily: fonts.semibold, fontSize: 13, color: colors.accentSoft },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  stepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  stepBtn: { width: 40, height: 40, borderRadius: 12, borderWidth: 1, borderColor: colors.borderStrong, alignItems: 'center', justifyContent: 'center' },
-  stepText: { fontFamily: fonts.semibold, fontSize: 20, color: colors.bone },
-  stepValue: { fontFamily: fonts.semibold, fontSize: 15, color: colors.bone, minWidth: 64, textAlign: 'center' },
   inks: { flexDirection: 'row', gap: 8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   ink: { flex: 1, alignItems: 'center', gap: 6, paddingVertical: 10, borderRadius: 14, borderWidth: 1, borderColor: colors.borderStrong },

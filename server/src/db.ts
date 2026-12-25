@@ -26,7 +26,11 @@ export type User = {
   plan: PlanId | null;
   credits_left: number;
   credits_total: number;
+  /** Bought top-ups still unused. Kept apart from the monthly allowance because paid credits never expire. */
+  topup_left: number;
   free_left: number;
+  /** 1 on a guest started with no free stencils because this phone's trial went to an account that signed out. */
+  trial_withheld: number;
   period_end: string | null;
   created_at: string;
 };
@@ -106,13 +110,27 @@ export function getDb(): DatabaseSync {
       received_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
-  // Columns added after launch: add them to databases created before they existed.
+  migrate(db);
+  return db;
+}
+
+/** Columns added after launch: add them to databases created before they existed. */
+export function migrate(db: DatabaseSync) {
   const cols = new Set((db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map((c) => c.name));
   for (const name of ['email', 'password_hash', 'reset_code_hash', 'reset_expires', 'identity_email']) {
     if (!cols.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} TEXT`);
   }
+  if (!cols.has('topup_left')) db.exec('ALTER TABLE users ADD COLUMN topup_left INTEGER NOT NULL DEFAULT 0');
+  if (!cols.has('trial_withheld')) {
+    db.exec('ALTER TABLE users ADD COLUMN trial_withheld INTEGER NOT NULL DEFAULT 0');
+    // None left but never made a stencil: started with none. Accounts should have had their own trial;
+    // guests stay without one until they sign up.
+    const neverHadTrial = 'free_left = 0 AND id NOT IN (SELECT user_id FROM stencils)';
+    const signedUp = '(apple_sub IS NOT NULL OR google_sub IS NOT NULL OR email IS NOT NULL)';
+    db.prepare(`UPDATE users SET free_left = ? WHERE ${neverHadTrial} AND ${signedUp}`).run(config.freeAiStencils);
+    db.exec(`UPDATE users SET trial_withheld = 1 WHERE ${neverHadTrial} AND NOT ${signedUp}`);
+  }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email)');
-  return db;
 }
 
 /** For tests: start from an empty database. */
@@ -227,6 +245,8 @@ export const stencils = {
       .prepare('INSERT INTO stencils (id, user_id, engine, style, weight, portrait, width, height) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(row.id, row.user_id, row.engine, row.style, row.weight, row.portrait, row.width, row.height);
   },
+  /** Hands a stencil to another account (a guest signing in to an account they already have). */
+  setUser: (id: string, userId: string) => getDb().prepare('UPDATE stencils SET user_id = ? WHERE id = ?').run(userId, id),
   forUser: (userId: string) => getDb().prepare('SELECT id FROM stencils WHERE user_id = ?').all(userId) as { id: string }[],
 };
 

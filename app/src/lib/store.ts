@@ -4,7 +4,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { config } from './config';
 import { deleteStencilFiles, fileStorage, relocate } from './files';
 import { newId } from './id';
-import { STENCIL_FILE_FIELDS, type Account, type Collection, type Settings, type Stencil } from './types';
+import { STENCIL_FILE_FIELDS, type Account, type Collection, type PendingJob, type Settings, type Stencil } from './types';
 
 /** The stencil with its file URIs pointed at this install's Documents folder. */
 function relocateStencil(st: Stencil): Stencil {
@@ -32,6 +32,10 @@ type State = {
   collectionsRemoteAt: number;
   /** Account whose backup this phone's library was last synced with. */
   libraryOwner: string | null;
+  /** AI stencils asked for but not yet received (the artist may have left the app mid-way). */
+  pendingJobs: PendingJob[];
+  addPendingJob: (job: PendingJob) => void;
+  removePendingJob: (requestId: string) => void;
   addCollection: (name: string) => string;
   renameCollection: (id: string, name: string) => void;
   deleteCollection: (id: string) => void;
@@ -123,6 +127,9 @@ export const useStore = create<State>()(
       setOnboarded: (onboarded) => set({ onboarded }),
       updateAccount: (patch) => set({ account: { ...get().account, ...patch } }),
       updateSettings: (patch) => set({ settings: { ...get().settings, ...patch } }),
+      pendingJobs: [],
+      addPendingJob: (job) => set({ pendingJobs: [...get().pendingJobs.filter((j) => j.requestId !== job.requestId), job] }),
+      removePendingJob: (requestId) => set({ pendingJobs: get().pendingJobs.filter((j) => j.requestId !== requestId) }),
       addStencil: (s) => set({ stencils: [{ ...s, rev: 1, syncedRev: undefined, syncedFiles: undefined, remoteUpdatedAt: undefined }, ...get().stencils] }),
       updateStencil: (id, patch) =>
         set({ stencils: get().stencils.map((s) => (s.id === id ? bump({ ...s, ...patch }) : s)) }),
@@ -153,14 +160,14 @@ export const useStore = create<State>()(
       setLibraryOwner: (libraryOwner) => set({ libraryOwner }),
       clearLibrary: () => {
         get().stencils.forEach((s) => deleteStencilFiles(s.id));
-        set({ stencils: [], collections: [], deletedIds: [], collectionsRev: 0, collectionsSyncedRev: 0, collectionsRemoteAt: 0, libraryOwner: null });
+        set({ stencils: [], collections: [], deletedIds: [], collectionsRev: 0, collectionsSyncedRev: 0, collectionsRemoteAt: 0, libraryOwner: null, pendingJobs: [] });
       },
     }),
     {
       name: 'tracery-state',
       version: 1,
       storage: createJSONStorage(() => fileStorage),
-      partialize: ({ onboarded, account, settings, stencils, collections, deletedIds, collectionsRev, collectionsSyncedRev, collectionsRemoteAt, libraryOwner }) => ({
+      partialize: ({ onboarded, account, settings, stencils, collections, deletedIds, collectionsRev, collectionsSyncedRev, collectionsRemoteAt, libraryOwner, pendingJobs }) => ({
         onboarded,
         account,
         settings,
@@ -171,13 +178,15 @@ export const useStore = create<State>()(
         collectionsSyncedRev,
         collectionsRemoteAt,
         libraryOwner,
+        pendingJobs,
       }),
       // New settings get their defaults when an older save is loaded.
       merge: (saved, current) => {
         const s = (saved ?? {}) as Partial<State>;
         // After an app update iOS moves the app's folder: point saved files at the new one.
         const stencils = s.stencils?.map(relocateStencil);
-        return { ...current, ...s, ...(stencils ? { stencils } : {}), settings: { ...current.settings, ...(s.settings ?? {}) } };
+        const pendingJobs = s.pendingJobs?.map((j) => ({ ...j, opts: { ...j.opts, photoUri: relocate(j.opts.photoUri) } }));
+        return { ...current, ...s, ...(stencils ? { stencils } : {}), ...(pendingJobs ? { pendingJobs } : {}), settings: { ...current.settings, ...(s.settings ?? {}) } };
       },
     },
   ),

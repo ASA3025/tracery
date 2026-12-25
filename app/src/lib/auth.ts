@@ -57,11 +57,15 @@ export async function bootstrapSession() {
     }
   }
   try {
-    const { token, account: fresh } = await api.guest(await installId());
-    apply(token, fresh, 'guest');
+    await refreshSession();
   } catch {
     // Offline on first launch: the on-phone tracer still works; we retry next launch.
   }
+}
+
+/** Makes sure there is a session (a guest one if need be) before the artist starts a stencil. */
+export async function ensureSession() {
+  if (!isDemoMode && !useStore.getState().account.token) await refreshSession();
 }
 
 export const appleSignInAvailable = () =>
@@ -81,13 +85,18 @@ export async function signInWithApple() {
   apply(token, account, 'apple');
 }
 
-/** The server no longer knows our token (e.g. it expired): start a fresh guest session on this install. */
+/**
+ * Gets a session when there is none. If this phone is still signed in and only the token expired, that
+ * account carries on. After signing out (or on a new phone) it's a plain guest: never the account the
+ * artist just signed out of.
+ */
 export async function refreshSession() {
+  const via = useStore.getState().account.signedInWith;
   useStore.getState().updateAccount({ token: null });
   setAuthToken(null);
   if (isDemoMode) return;
-  const { token, account } = await api.guest(await installId(), true);
-  apply(token, account, useStore.getState().account.signedInWith ?? 'guest');
+  const { token, account } = await api.guest(await installId(), via !== null);
+  apply(token, account, via ?? 'guest');
 }
 
 // ---------- Google ----------
@@ -122,7 +131,7 @@ export async function signUpWithEmail(email: string, password: string, name: str
 }
 
 export async function signInWithEmail(email: string, password: string) {
-  const { token, account } = await api.emailSignIn(email.trim(), password);
+  const { token, account } = await api.emailSignIn(email.trim(), password, await installId());
   apply(token, account, 'email');
 }
 

@@ -164,6 +164,43 @@ export function fillPinholes(mask: Mask): Mask {
   return { data: out, width: w, height: h };
 }
 
+/** Big areas of ink wider than a line (px at 2400): the solid regions of `dense`, small pockets filled. */
+function solidRegions(dense: Mask): Uint8Array | null {
+  const { width: w, height: h } = dense;
+  const n = w * h;
+  const core = erode(dense, SOLID_HALF_WIDTH);
+  let coreInk = 0;
+  for (let i = 0; i < n; i++) coreInk += core.data[i];
+  if (!coreInk) return null;
+  const regrown = dilate(core, SOLID_HALF_WIDTH + 1);
+  const solid = new Uint8Array(n);
+  for (let i = 0; i < n; i++) solid[i] = regrown.data[i] & dense.data[i];
+  const { labels, sizes } = labelComponents({ data: solid, width: w, height: h });
+  const keep = KEEP_SOLID_FRAC * n;
+  const big = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (labels[i] && sizes[labels[i]] >= keep) big[i] = 1;
+  fillSmallHoles(big, w, h, POCKET_MAX_AREA);
+  return big;
+}
+
+// Stricter ink threshold inside crowded cross-hatching: only the cores of the strokes count, so the white
+// cells between them (greyed by anti-aliasing) come back.
+const DENSE_INK = 105;
+
+/**
+ * Opens up over-dense cross-hatching in place, keeping the drawing's own strokes: inside areas that only
+ * read as solid once their white pinholes are filled, ink is re-read from the grey drawing with a stricter
+ * threshold. (Replacing such areas with new hatching left blocky patches whose texture didn't match the
+ * drawing around them.)
+ */
+export function openDenseHatching(mask: Mask, g: Gray): Mask {
+  const dense = solidRegions(fillPinholes(mask));
+  if (!dense) return mask;
+  const out = new Uint8Array(mask.data);
+  for (let i = 0; i < out.length; i++) if (dense[i] && out[i]) out[i] = g.data[i] < DENSE_INK ? 1 : 0;
+  return { data: out, width: mask.width, height: mask.height };
+}
+
 /**
  * For each solid area, the direction across the strokes drawn around it (unit vector per label), from the
  * structure tensor of the ink edges in a ring around the area. Hatching laid along this keeps flowing with the
@@ -251,8 +288,10 @@ export async function cleanAiDrawing(png: Buffer, weight: LineWeight, style: Ste
   if (ratio < 0.002 || ratio > 0.5) throw new UnusableDrawing(`ink ratio ${ratio.toFixed(3)}`);
   // Dotted guides are made of 5-40 px dots at this size, so only true noise goes.
   mask = removeSpecks(mask, Math.max(3, Math.round(n / 1_500_000)));
-  // Shaded: crowded cross-hatching (black with white pinholes) is opened up like solid black.
-  mask = openSolidAreas(mask, style, style === 'shaded' ? fillPinholes(mask) : mask).mask;
+  // Real solid black is opened up (Shaded: re-hatched). Crowded cross-hatching keeps its own strokes
+  // and only has its pinholes opened, so its texture still matches the drawing around it.
+  mask = openSolidAreas(mask, style).mask;
+  if (style === 'shaded') mask = openDenseHatching(mask, g);
   mask = removeStrays(mask);
   if (inkRatio(mask) > 0.4) throw new UnusableDrawing(`ink ratio after clean-up ${inkRatio(mask).toFixed(3)}`);
   // Hatching is already dense: shaded stencils grow one step less so shadows stay light enough to read.

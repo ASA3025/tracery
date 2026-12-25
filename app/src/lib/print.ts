@@ -23,7 +23,7 @@ const DPI = 300;
 const MAX_PX = 8192;
 
 export const PRINTERS: Record<Printer, { name: string; note: string }> = {
-  thermal: { name: 'Thermal', note: 'Prints black on thermal paper; it transfers purple.' },
+  thermal: { name: 'Thermal', note: 'Uses heat, not ink, so the file is black. It comes out purple on stencil paper.' },
   inkjet: { name: 'Inkjet', note: 'Stencil ink in a regular printer. Any line colour.' },
   tablet: { name: 'Tablet', note: 'Transparent PNG to draw over in Procreate or similar.' },
 };

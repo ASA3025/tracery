@@ -1,12 +1,14 @@
 import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon, type IconName } from '@/components/Icon';
-import { Card, Pill, Screen, T, TopBar } from '@/components/ui';
+import { Card, Pill, Screen, T, TopBar, useScreenError } from '@/components/ui';
 import { portraitWeight, useDraft } from '@/lib/draft';
+import { ensureSession } from '@/lib/auth';
+import { errorText } from '@/lib/errors';
 import { analyzePhoto, preparePhoto } from '@/lib/stencils';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
@@ -15,9 +17,16 @@ export default function AddPhoto() {
   const account = useStore((s) => s.account);
   const settings = useStore((s) => s.settings);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useScreenError();
   const left = aiStencilsLeft(account);
 
+  // Straight from Welcome after signing out there's no session yet: get one now, so the count is right.
+  useEffect(() => {
+    ensureSession().catch(() => undefined);
+  }, []);
+
   const usePhoto = async (uri: string) => {
+    setError(null);
     setBusy(true);
     try {
       const photo = await preparePhoto(uri);
@@ -46,7 +55,7 @@ export default function AddPhoto() {
         });
       });
     } catch (e) {
-      Alert.alert('Could not open that photo', (e as Error).message);
+      setError(`Could not open that photo. ${errorText(e)}`);
     } finally {
       setBusy(false);
     }
@@ -75,12 +84,12 @@ export default function AddPhoto() {
       const res = await File.pickFileAsync({ mimeTypes: ['image/*'] });
       if (!res.canceled) await usePhoto(res.result.uri);
     } catch (e) {
-      Alert.alert('Could not open that file', (e as Error).message);
+      setError(`Could not open that file. ${errorText(e)}`);
     }
   };
 
   return (
-    <Screen scroll>
+    <Screen scroll error={error}>
       <TopBar
         title="New stencil"
         right={!isSubscribed(account) ? <Pill tone="muted">{left} free left</Pill> : <Pill tone="muted">{left} left</Pill>}

@@ -3,6 +3,7 @@ import { BricolageGrotesque_700Bold } from '@expo-google-fonts/bricolage-grotesq
 import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
 import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
 import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
+import { Newsreader_400Regular } from '@expo-google-fonts/newsreader/400Regular';
 import { useFonts } from 'expo-font';
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -12,6 +13,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { bootstrapSession } from '@/lib/auth';
 import { useStore } from '@/lib/store';
+import { startPendingJobs } from '@/lib/stencils';
 import { startLibrarySync } from '@/lib/sync';
 import { colors } from '@/lib/theme';
 
@@ -29,11 +31,15 @@ export default function RootLayout() {
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
+    Newsreader_400Regular,
   });
   const hydrated = useStore((s) => s.hydrated);
 
   useEffect(() => {
-    if (hydrated) void bootstrapSession().finally(startLibrarySync);
+    if (hydrated) void bootstrapSession().finally(() => {
+      startLibrarySync();
+      startPendingJobs();
+    });
   }, [hydrated]);
 
   useEffect(() => {

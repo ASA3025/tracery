@@ -1,10 +1,11 @@
 import { Canvas, Picture, type SkTypeface } from '@shopify/react-native-skia';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import Slider from '@/components/Slider';
-import { Button, Card, Chip, Pill, Screen, T, Toggle, TopBar, goBackOrHome } from '@/components/ui';
+import { Button, Card, Chip, Pill, Screen, T, Toggle, TopBar, goBackOrHome, useScreenError } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { DEFAULT_LETTERING, LETTERING_FONTS, MAX_LETTERING_CHARS, type LetteringFontId, type LetteringSpec } from '@/lib/lettering';
 import { buildLettering, letteringPicture, loadLetteringFont } from '@/lib/letteringDraw';
 import { makeLetteringStencil } from '@/lib/stencils';
@@ -44,19 +45,28 @@ export default function Lettering() {
   const [spec, setSpec] = useState<LetteringSpec>(() => original?.lettering ?? { text: '', ...DEFAULT_LETTERING });
   const [boxW, setBoxW] = useState(0);
   const [busy, setBusy] = useState(false);
-  const set = (patch: Partial<LetteringSpec>) => setSpec((s) => ({ ...s, ...patch }));
+  const [error, setError] = useScreenError();
+  const set = (patch: Partial<LetteringSpec>) => {
+    setError(null);
+    setSpec((s) => ({ ...s, ...patch }));
+  };
   const shown = spec.text.trim() ? spec : { ...spec, text: SAMPLE };
   const info = LETTERING_FONTS.find((f) => f.id === spec.font)!;
   const lines = spec.text.split('\n').length;
+  // Characters the font can't draw (emoji, other scripts) are left out: say so.
+  const tf = useTypeface(spec.font);
+  const check = useMemo(() => (tf && spec.text.trim() ? buildLettering(tf, { ...spec, text: spec.text.trim() }) : null), [tf, spec]);
+  const nothingDrawable = !!tf && !!spec.text.trim() && !check;
 
   const save = async () => {
-    if (!spec.text.trim()) return Alert.alert('Type your lettering first', 'A name, a date, a word or a short quote.');
+    if (!spec.text.trim()) return setError('Type your lettering first: a name, a date, a word or a short quote.');
+    setError(null);
     setBusy(true);
     try {
       const s = await makeLetteringStencil({ ...spec, text: spec.text.trim() });
       router.replace(`/stencil/${s.id}`);
     } catch (e) {
-      Alert.alert('Could not make that stencil', (e as Error).message);
+      setError(`Could not make that stencil. ${errorText(e)}`);
     } finally {
       setBusy(false);
     }
@@ -65,7 +75,8 @@ export default function Lettering() {
   return (
     <Screen
       scroll
-      footer={<Button title="Make lettering stencil" loading={busy} disabled={!spec.text.trim()} onPress={save} />}
+      error={error}
+      footer={<Button title="Make lettering stencil" loading={busy} disabled={!spec.text.trim() || nothingDrawable} onPress={save} />}
     >
       <TopBar title="Lettering" onBack={goBackOrHome} right={<Pill tone="muted">No AI credit used</Pill>} />
 
@@ -85,7 +96,12 @@ export default function Lettering() {
         style={styles.input}
         accessibilityLabel="Lettering text"
       />
-      <T.Small>{lines > 1 ? `${lines} lines` : 'Press return for a second line (up to 4).'} Set the size on skin when you print.</T.Small>
+      <T.Small>{lines > 1 ? `${lines} lines.` : 'Press return for a second line (up to 4).'} Set the size on skin when you print.</T.Small>
+      {nothingDrawable ? (
+        <T.Small style={{ color: colors.danger }}>This font can&apos;t draw those characters. Try another font.</T.Small>
+      ) : check?.missing ? (
+        <T.Small style={{ color: colors.danger }}>This font can&apos;t draw some of those characters, so they&apos;re left out.</T.Small>
+      ) : null}
 
       <Card style={{ gap: 12 }}>
         <View style={styles.rowBetween}>

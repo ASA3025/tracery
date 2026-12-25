@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { alignmentMarks, layoutSheets, printable, sheetsHtml } from '../src/lib/sheets.ts';
-import { bendMesh, bendPoint, flatBend, GRID, wrapPoint } from '../src/lib/warp.ts';
+import { bendMesh, bendPoint, coverChange, flatBend, GRID, radiusAlong, wrapAt, wrapPoint } from '../src/lib/warp.ts';
 
 const A4 = { name: 'A4', widthCm: 21, heightCm: 29.7 };
 
@@ -142,4 +142,36 @@ test('lettering arc warp: arch keeps the baseline length, dip keeps the letter t
   // On a dip the tops are kept apart (no crushing): the span near the top matches the arc length's chord.
   const topSpan = dip(50, -15).x - dip(-50, -15).x;
   assert.ok(topSpan > 0.85 * 2 * r * Math.sin(Math.PI / 4));
+});
+
+test('arm-sized wrap never draws past the arm edges, and the edges follow the taper', () => {
+  const wrap = { radius: 0.35, taper: 0.3, angle: 0, aspect: 1.2 };
+  assert.ok(radiusAlong(wrap, 0.5) > radiusAlong(wrap, -0.5));
+  for (let i = 0; i <= 20; i++) {
+    for (let j = 0; j <= 20; j++) {
+      const { pt, seen } = wrapAt({ x: i / 20, y: j / 20 }, wrap);
+      const along = (j / 20 - 0.5) * 1.2;
+      const edge = radiusAlong(wrap, along);
+      if (seen > 0) assert.ok(Math.abs(pt.x - 0.5) <= edge + 1e-9);
+    }
+  }
+  // The far sides of a design wider than the arm go round the back, out of sight.
+  assert.equal(wrapAt({ x: 0, y: 0.5 }, { radius: 0.2, angle: 0, aspect: 1 }).seen, 0);
+});
+
+test('skin preview: a stencil placed on the photo stays on the same skin when the box changes size', () => {
+  const photo = { w: 2400, h: 1600 }; // landscape, so a tall box crops its sides
+  const tall = { w: 360, h: 470 };
+  const short = { w: 360, h: 300 };
+  /** A point on the box, as a point on the photo. */
+  const onPhoto = (box: typeof tall, p: { x: number; y: number }) => {
+    const fit = Math.max(box.w / photo.w, box.h / photo.h);
+    return [photo.w / 2 + (p.x - box.w / 2) / fit, photo.h / 2 + (p.y - box.h / 2) / fit].map(Math.round);
+  };
+  const there = coverChange(photo, tall, short);
+  const at = { x: 90, y: 400 };
+  assert.deepEqual(onPhoto(short, there.move(at)), onPhoto(tall, at));
+  assert.ok(there.k < 1);
+  const back = coverChange(photo, short, tall);
+  assert.ok(Math.abs(back.k * there.k - 1) < 1e-9);
 });

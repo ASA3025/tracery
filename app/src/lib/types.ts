@@ -108,3 +108,19 @@ export type StencilResult = {
 };
 
 export type PhotoAnalysis = { subject: string | null; category: Category; portrait: boolean };
+
+/** An AI stencil the app has asked the server for and not yet received. */
+export type PendingJob = {
+  requestId: string;
+  startedAt: number;
+  opts: {
+    /** A copy of the photo kept until the stencil arrives. */
+    photoUri: string;
+    style: StencilStyle;
+    weight: LineWeight;
+    portrait: boolean;
+    detail: Detail;
+    subject: string | null;
+    category: Category;
+  };
+};

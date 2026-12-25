@@ -2,7 +2,8 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Button, Card, Group, IconButton, Row, Screen, T, UsageMeter } from '@/components/ui';
+import { Button, Card, Group, IconButton, Row, Screen, T, UsageMeter, useScreenError } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { planById, TOP_UP } from '@/lib/plans';
 import { buyTopUp, manageSubscription, PurchaseCancelled, purchasesEnabled, restore } from '@/lib/purchases';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
@@ -17,25 +18,34 @@ const via = { apple: 'Signed in with Apple', google: 'Signed in with Google', em
 export default function Account() {
   const account = useStore((s) => s.account);
   const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useScreenError();
   const plan = planById(account.plan);
   const subscribed = isSubscribed(account);
 
   const run = async (key: string, fn: () => Promise<void>, ok?: string) => {
+    setError(null);
     setBusy(key);
     try {
       await fn();
       if (ok) Alert.alert(ok);
     } catch (e) {
-      if (!(e instanceof PurchaseCancelled)) Alert.alert('Something went wrong', (e as Error).message);
+      if (!(e instanceof PurchaseCancelled)) setError(`Something went wrong. ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
   };
 
+  const restorePressed = () =>
+    run('restore', async () => {
+      await restore();
+      if (isSubscribed(useStore.getState().account)) Alert.alert('Purchases restored');
+      else setError('Nothing to restore. We could not find an active Tracery plan on this account.');
+    });
+
   const initial = (account.artistName ?? 'A').trim().charAt(0).toUpperCase();
 
   return (
-    <Screen scroll>
+    <Screen scroll error={error}>
       <View style={styles.header}>
         <T.Title accessibilityRole="header" style={{ fontSize: 28 }}>Account</T.Title>
         <IconButton name="gear" label="Settings" onPress={() => router.push('/settings')} />
@@ -95,7 +105,7 @@ export default function Account() {
         <Row label="Settings" onPress={() => router.push('/settings')} />
       </Group>
 
-      <Pressable accessibilityRole="button" onPress={() => run('restore', restore, 'Purchases restored')} hitSlop={8} style={{ alignSelf: 'center' }}>
+      <Pressable accessibilityRole="button" onPress={restorePressed} hitSlop={8} style={{ alignSelf: 'center' }}>
         <Text style={styles.restore}>Restore purchases</Text>
       </Pressable>
       <T.Small style={{ textAlign: 'center', marginTop: -8 }}>Reinstalled or on a new phone? This brings back a plan you already pay for.</T.Small>

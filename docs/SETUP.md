@@ -55,6 +55,13 @@ server to fake purchases. Production refuses to start with it on.
 The app links to `https://gettracery.com/terms`, `/privacy` and `hello@gettracery.com`.
 Both stores require a privacy policy URL. Change the links with the `EXPO_PUBLIC_*_URL` env vars if needed.
 
+## 8. Resend (password-reset emails, free up to 100 a day)
+Railway blocks SMTP below its Pro plan, so mail goes through Resend's web API. The hello@ mailbox stays on Zoho.
+1. Sign up at https://resend.com, add the domain `gettracery.com`, and use **Auto Configure** to add the DNS records at GoDaddy.
+   Leave **Receiving** off: it would compete with Zoho for incoming mail.
+2. Create an API key with **Sending access** for `gettracery.com` only.
+3. Put it in the server env as `RESEND_API_KEY`. `/health` then shows `"mail": true`.
+
 ## Later
 - **Google sign-in**: needs a Google OAuth client (iOS, Android, web) and `@react-native-google-signin/google-signin`;
   server side is already done (`GOOGLE_CLIENT_IDS`).
