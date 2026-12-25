@@ -23,7 +23,7 @@ import { useStencil, useStore } from '@/lib/store';
 import { useLocalImage } from '@/lib/useLocalImage';
 import { colors, fonts } from '@/lib/theme';
 import type { Ink } from '@/lib/types';
-import { bendPoint, flatBend, GRID, isFlat, limbRadius, wrapPoint, type Bend, type Pt } from '@/lib/warp';
+import { bendPoint, flatBend, GRID, isFlat, radiusAlong, wrapPoint, type Bend, type Pt, type Wrap } from '@/lib/warp';
 
 type Mode = 'place' | 'bend' | 'measure';
 type Place = { x: number; y: number; scale: number; rot: number };
@@ -44,7 +44,8 @@ export default function SkinPreview() {
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<Mode>('place');
   const [place, setPlace] = useState<Place | null>(null);
-  const [curve, setCurve] = useState(0); // 0–100, preview only
+  const [arm, setArm] = useState(0); // arm width on screen, 0 = flat (no wrap), 1–100 = 10–100% of the photo's width
+  const [armTaper, setArmTaper] = useState(0); // −60–60: + = arm gets wider down the screen
   const [limb, setLimb] = useState(0); // which way the limb runs on screen, degrees clockwise from straight up
   const [taper, setTaper] = useState(0); // −100–100
   const [handles, setHandles] = useState<Pt[]>(flatBend().handles);
@@ -74,7 +75,15 @@ export default function SkinPreview() {
     return { x: (dx * c - dy * sn) / (baseW * p.scale), y: (dx * sn + dy * c) / (baseH * p.scale) };
   };
   // The wrap squeezes across the limb, which runs at `limb` on screen whatever way the stencil is turned.
-  const wrap = { curve: curve / 100, angle: (limb * Math.PI) / 180 - p.rot, aspect: baseW ? baseH / baseW : 1 };
+  // The arm's size is set on screen (match the yellow lines to it), so resizing the stencil doesn't resize the arm.
+  const armW = arm > 0 ? box.w * (0.1 + (0.9 * arm) / 100) : 0;
+  const unitW = baseW * p.scale;
+  const wrap: Wrap = {
+    radius: armW && unitW ? armW / 2 / unitW : 0,
+    taper: armTaper / 100,
+    angle: (limb * Math.PI) / 180 - p.rot,
+    aspect: baseW ? baseH / baseW : 1,
+  };
   const handleAt = (i: number, j: number) => toScreen(wrapPoint(bendPoint(bend, i / (GRID - 1), j / (GRID - 1)), wrap));
   /** Guide lines while wrapping: the middle of the limb and its two sides (match those to the arm's edges). */
   const limbLines = (() => {
@@ -82,11 +91,14 @@ export default function SkinPreview() {
     const a = (limb * Math.PI) / 180;
     const d = { x: Math.sin(a) * len, y: -Math.cos(a) * len };
     const side = { x: Math.cos(a), y: Math.sin(a) };
-    const R = limbRadius(wrap) * baseW * p.scale;
-    return [0, -R, R].filter(Number.isFinite).map((o) => {
-      const c = { x: p.x + side.x * o, y: p.y + side.y * o };
-      return [{ x: c.x - d.x, y: c.y - d.y }, { x: c.x + d.x, y: c.y + d.y }] as const;
-    });
+    // Each edge follows the arm's taper: its distance from the middle at the two far ends.
+    const edge = (sign: number, k: number) => {
+      const r = unitW ? radiusAlong(wrap, (-k * len) / unitW) * unitW : 0;
+      return { x: p.x + k * d.x + side.x * r * sign, y: p.y + k * d.y + side.y * r * sign };
+    };
+    const mid = [{ x: p.x - d.x, y: p.y - d.y }, { x: p.x + d.x, y: p.y + d.y }] as const;
+    if (!armW) return [mid];
+    return [mid, [edge(-1, -1), edge(-1, 1)] as const, [edge(1, -1), edge(1, 1)] as const];
   })();
 
   const picture = useMemo(() => {
@@ -97,10 +109,10 @@ export default function SkinPreview() {
     paint.setColorFilter(Skia.ColorFilter.MakeBlend(Skia.Color(INKS[ink].hex), BlendMode.SrcIn));
     paint.setAlphaf(0.88);
     paint.setBlendMode(BlendMode.Multiply);
-    drawBent(canvas, art, bend, -baseW / 2, -baseH / 2, baseW, baseH, paint, { curve: curve / 100, angle: wrap.angle, aspect: wrap.aspect });
+    drawBent(canvas, art, bend, -baseW / 2, -baseH / 2, baseW, baseH, paint, wrap);
     return rec.finishRecordingAsPicture();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [art, bend, baseW, baseH, curve, ink, wrap.angle]);
+  }, [art, bend, baseW, baseH, ink, wrap.radius, wrap.taper, wrap.angle]);
 
   // ---------- gestures ----------
   const pan = usePanGesture({
@@ -258,7 +270,7 @@ export default function SkinPreview() {
                     <Picture picture={picture} />
                   </Group>
                 ) : null}
-                {mode === 'place' && curve > 0 ? (
+                {mode === 'place' && arm > 0 ? (
                   <Group>
                     {limbLines.map(([a, b], k) => (
                       <Line key={k} p1={a} p2={b} color={k ? 'rgba(255,216,77,0.8)' : 'rgba(255,255,255,0.5)'} strokeWidth={2} />
@@ -307,17 +319,22 @@ export default function SkinPreview() {
                 </View>
               </View>
               <View style={styles.rowBetween}>
-                <T.Label>Wrap round limb</T.Label>
-                <T.Small>{curve === 0 ? 'Flat · preview only' : 'Yellow lines = edges of the arm'}</T.Small>
+                <T.Label>Wrap round arm</T.Label>
+                <T.Small>{arm === 0 ? 'Off · preview only' : 'Match the yellow lines to the arm'}</T.Small>
               </View>
-              <Slider value={curve} min={0} max={100} onChange={setCurve} label="Wrap round limb" />
-              {curve > 0 ? (
+              <Slider value={arm} min={0} max={100} onChange={setArm} label="Arm width" />
+              {arm > 0 ? (
                 <>
                   <View style={styles.rowBetween}>
                     <T.Label>Limb direction</T.Label>
                     <T.Small>Turn until the lines run along the arm</T.Small>
                   </View>
                   <Slider value={limb} min={-90} max={90} onChange={setLimb} label="Limb direction" />
+                  <View style={styles.rowBetween}>
+                    <T.Label>Arm shape</T.Label>
+                    <T.Small>{armTaper === 0 ? 'Same width all the way' : armTaper > 0 ? 'Wider towards the bottom' : 'Wider towards the top'}</T.Small>
+                  </View>
+                  <Slider value={armTaper} min={-60} max={60} onChange={setArmTaper} label="Arm shape" />
                 </>
               ) : null}
             </>

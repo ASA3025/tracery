@@ -99,28 +99,27 @@ export function drawBent(canvas: SkCanvas, img: SkImage, bend: Bend, x: number, 
     canvas.drawVertices(verts, BlendMode.SrcOver, paint);
     return;
   }
-  // Fade the lines as the skin turns away towards the sides of the limb.
-  const { angle = 0 } = typeof wrap === 'number' ? {} : wrap;
-  const dir = { x: Math.cos(angle), y: Math.sin(angle) };
-  const R = r * w;
-  const cx = x + w / 2, cy = y + h / 2;
-  const stops = Array.from({ length: 21 }, (_, i) => i / 20);
-  const colors = stops.map((t) => {
-    const d = t * 2 - 1;
-    const seen = Math.max(0, Math.min(1, Math.sqrt(Math.max(0, 1 - d * d)) / 0.6));
-    return Skia.Color(`rgba(0,0,0,${(seen * seen * (3 - 2 * seen)).toFixed(3)})`);
-  });
+  // Fade the lines as the skin turns away towards the sides of the limb: a mask
+  // mesh in the same shape, see-through where the skin faces away.
+  const fade = Skia.MakeVertices(
+    VertexMode.Triangles,
+    positions,
+    undefined,
+    m.seen.map((a) => Skia.Color(`rgba(0,0,0,${a.toFixed(3)})`)),
+    indices,
+  );
   const mask = Skia.Paint();
   mask.setBlendMode(BlendMode.DstIn);
-  mask.setShader(Skia.Shader.MakeLinearGradient({ x: cx - dir.x * R, y: cy - dir.y * R }, { x: cx + dir.x * R, y: cy + dir.y * R }, colors, stops, TileMode.Clamp));
-  const pad = Math.max(w, h) * 2;
   // The caller's paint (ink colour, opacity, blend) applies when the faded layer is put down.
   const lines = Skia.Paint();
   lines.setAntiAlias(true);
   lines.setShader(img.makeShaderOptions(TileMode.Decal, TileMode.Decal, FilterMode.Linear, MipmapMode.None));
   canvas.saveLayer(paint);
   canvas.drawVertices(verts, BlendMode.SrcOver, lines);
-  canvas.drawRect(Skia.XYWHRect(x - pad, y - pad, w + pad * 2, h + pad * 2), mask);
+  // Keep the lines only as much as the skin faces us (and nothing outside the mesh).
+  canvas.saveLayer(mask);
+  canvas.drawVertices(fade, BlendMode.Dst, Skia.Paint());
+  canvas.restore();
   canvas.restore();
 }
 
