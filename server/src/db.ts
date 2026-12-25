@@ -91,6 +91,11 @@ export function getDb(): DatabaseSync {
       user_id TEXT NOT NULL,
       claimed_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS signup_codes (
+      email TEXT PRIMARY KEY,
+      code_hash TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS library (
       user_id TEXT NOT NULL,
       id TEXT NOT NULL,
@@ -237,6 +242,19 @@ export function claimWaitlist(user: User, email: string | null | undefined): Use
   if (!done.changes) return user;
   return users.update(user.id, { free_left: user.free_left + config.waitlistBonus });
 }
+
+/** Codes emailed to people signing up, before they have an account. A new code replaces the last one. */
+export const signupCodes = {
+  save(email: string, codeHash: string, expiresAt: number) {
+    getDb().prepare('DELETE FROM signup_codes WHERE expires_at <= ?').run(Date.now());
+    getDb().prepare('INSERT OR REPLACE INTO signup_codes (email, code_hash, expires_at) VALUES (?, ?, ?)').run(email, codeHash, expiresAt);
+  },
+  /** The live code's hash, or null if there is none or it has expired. */
+  hash: (email: string) =>
+    (getDb().prepare('SELECT code_hash FROM signup_codes WHERE email = ? AND expires_at > ?').get(email, Date.now()) as { code_hash: string } | undefined)?.code_hash ?? null,
+  /** Uses a code up. False if another request got there first. */
+  take: (email: string, codeHash: string) => getDb().prepare('DELETE FROM signup_codes WHERE email = ? AND code_hash = ?').run(email, codeHash).changes > 0,
+};
 
 export const stencils = {
   get: (id: string) => getDb().prepare('SELECT * FROM stencils WHERE id = ?').get(id) as StencilRow | undefined,

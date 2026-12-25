@@ -7,6 +7,7 @@ test('each sign-in error lands beside the field it is about', () => {
   const at = (...a: Parameters<typeof emailFormError>) => emailFormError(...a).at;
   assert.equal(at('signin', { status: 401, message: 'Wrong email or password' }), 'password');
   assert.equal(at('reset', { status: 401, message: 'That code is wrong or has expired' }), 'code');
+  assert.equal(at('verify', { status: 401, message: 'That code is wrong or has expired' }), 'code');
   assert.equal(at('signup', { status: 400, message: 'Enter a valid email address' }), 'email');
   assert.equal(at('signup', { status: 400, message: 'Use a password of at least 8 characters' }), 'password');
   assert.equal(at('signin', { status: 429, message: 'Too many tries.' }), 'form');

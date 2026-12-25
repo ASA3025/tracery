@@ -73,4 +73,4 @@ export async function checkSecret(secret: string, stored: string | null): Promis
   return timingSafeEqual(want, got);
 }
 
-export const newResetCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0');
+export const newCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0');

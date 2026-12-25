@@ -217,6 +217,57 @@ test('password reset by emailed code', async () => {
   assert.equal((await postJson('/v1/auth/email/login', { email: 'r@example.com', password: 'second-password' })).status, 200);
 });
 
+test('sign-up by emailed code: no account until the right code comes back, once', async () => {
+  const me = { email: 'New@Example.com', password: 'first-password', installId: 'install-code-1' };
+  const g = await guest('install-code-1');
+  assert.equal((await postJson('/v1/auth/email/signup/code', me)).status, 200);
+  assert.equal(sent[0]!.to, 'new@example.com');
+  assert.equal((await postJson('/v1/auth/email/login', me)).status, 401, 'no account yet');
+  const code = /(\d{6})/.exec(sent[0]!.text)![1]!;
+  assert.equal((await postJson('/v1/auth/email/signup', { ...me, code: code === '000000' ? '111111' : '000000' })).status, 401);
+  assert.equal((await postJson('/v1/auth/email/signup', { ...me, code: '' })).status, 401, 'an empty code is a wrong code, not an old app');
+  assert.equal((await postJson('/v1/auth/email/signup', { ...me, email: 'other@example.com', code })).status, 401, 'the code belongs to one address');
+  const ok = await postJson('/v1/auth/email/signup', { ...me, code });
+  assert.equal(ok.status, 200);
+  assert.equal(((await ok.json()) as any).account.userId, g.account.userId, 'upgrades the guest on this phone');
+  assert.equal((await postJson('/v1/auth/email/signup/code', me)).status, 409);
+  assert.equal((await postJson('/v1/auth/email/signup', { ...me, code })).status, 409);
+  assert.equal((await postJson('/v1/auth/email/login', me)).status, 200);
+});
+
+test('sign-up codes: only the newest works, it expires, and guesses run out', async (t) => {
+  const me = { email: 'late@example.com', password: 'first-password' };
+  const codeOf = (i: number) => /(\d{6})/.exec(sent[i]!.text)![1]!;
+  await postJson('/v1/auth/email/signup/code', me);
+  await postJson('/v1/auth/email/signup/code', me);
+  if (codeOf(0) !== codeOf(1)) assert.equal((await postJson('/v1/auth/email/signup', { ...me, code: codeOf(0) })).status, 401);
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 16 * 60_000);
+  assert.equal((await postJson('/v1/auth/email/signup', { ...me, code: codeOf(1) })).status, 401, 'expired');
+  await postJson('/v1/auth/email/signup/code', me);
+  for (let i = 0; i < 10; i++) await postJson('/v1/auth/email/signup', { ...me, code: 'nope' });
+  assert.equal((await postJson('/v1/auth/email/signup', { ...me, code: codeOf(2) })).status, 429);
+});
+
+test('one connection can only ask for 20 sign-up codes an hour', async () => {
+  const ask = (i: number, ip: string) =>
+    app.request('/v1/auth/email/signup/code', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-real-ip': ip }, body: JSON.stringify({ email: `ip${i}@example.com`, password: 'first-password' }) });
+  for (let i = 0; i < 20; i++) assert.equal((await ask(i, '203.0.113.5')).status, 200);
+  assert.equal((await ask(20, '203.0.113.5')).status, 429);
+  assert.equal((await ask(21, '203.0.113.6')).status, 200);
+});
+
+test('app builds from before codes can sign up until REQUIRE_SIGNUP_CODE is on', async () => {
+  const { config } = await import('../src/config.js');
+  assert.equal((await postJson('/v1/auth/email/signup', { email: 'old1@example.com', password: 'first-password' })).status, 200);
+  config.requireSignupCode = true;
+  try {
+    assert.equal((await postJson('/v1/auth/email/signup', { email: 'old2@example.com', password: 'first-password' })).status, 426);
+  } finally {
+    config.requireSignupCode = false;
+  }
+});
+
 test('reset codes are limited per email, whether or not it has an account', async () => {
   await postJson('/v1/auth/email/signup', { email: 'flood@example.com', password: 'first-password' });
   for (const email of ['flood@example.com', 'no-account@example.com']) {

@@ -1,17 +1,17 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 
-import { checkSecret, hashSecret, issueToken, newResetCode, normaliseEmail, PASSWORD_MIN, validEmail, verifyApple, verifyGoogle, verifyToken, type VerifiedIdentity } from './auth.js';
+import { checkSecret, hashSecret, issueToken, newCode, normaliseEmail, PASSWORD_MIN, validEmail, verifyApple, verifyGoogle, verifyToken, type VerifiedIdentity } from './auth.js';
 import { config } from './config.js';
 import { canUseAi, chargeAi, isSubscribed, publicAccount, startPeriod, addTopUp } from './credits.js';
-import { claimWaitlist, hasIdentity, library, newId, stencils, users, type User } from './db.js';
+import { signupCodes, claimWaitlist, hasIdentity, library, newId, stencils, users, type User } from './db.js';
 import { drawStencil } from './engine/gemini.js';
 import { analyzePhoto, aiConfigured } from './engine/gemini.js';
 import { makeStencilImage, normalisePhoto } from './engine/index.js';
 import type { Detail, LineWeight, StencilStyle } from './engine/types.js';
 import { watermark } from './engine/watermark.js';
 import { PLANS, TOP_UP, type PlanId } from './plans.js';
-import { resetCodeEmail } from './emails.js';
+import { resetCodeEmail, signupCodeEmail } from './emails.js';
 import { mailConfigured, sendMail, type Mailer } from './mail.js';
 import { handleRevenueCatEvent, syncFromRevenueCat } from './revenuecat.js';
 import { storage, validLibraryId, validLibraryName } from './storage.js';
@@ -88,6 +88,7 @@ export function createApp(deps: AppDeps = {}) {
     return list.length >= 10;
   };
   const failed = (email: string) => failures.set(email, [...(failures.get(email) ?? []), Date.now()]);
+  const TOO_MANY_CODES = 'We have already sent a few codes. Check your junk folder, or wait 15 minutes and try again.';
   /** At most 3 emailed codes per address per 15 minutes, so nobody can flood an inbox or use up our daily emails. */
   const codesSent = new Map<string, number[]>();
   const tooManyCodes = (email: string) => {
@@ -97,20 +98,69 @@ export function createApp(deps: AppDeps = {}) {
     codesSent.set(email, [...list, now]);
     return false;
   };
+  /** At most 20 sign-up codes an hour from one connection: they go to any address, so a script could use up our daily emails. */
+  const codesByIp = new Map<string, number[]>();
+  const tooManyFromIp = (ip: string | undefined) => {
+    if (!ip) return false;
+    const now = Date.now();
+    for (const [k, times] of codesByIp) if (times.every((t) => now - t >= 3600_000)) codesByIp.delete(k);
+    const list = (codesByIp.get(ip) ?? []).filter((t) => now - t < 3600_000);
+    if (list.length >= 20) return true;
+    codesByIp.set(ip, [...list, now]);
+    return false;
+  };
   const passwordProblem = (password: unknown) =>
     typeof password !== 'string' || password.length < PASSWORD_MIN || password.length > 200
       ? `Use a password of at least ${PASSWORD_MIN} characters`
       : null;
 
-  app.post('/v1/auth/email/signup', async (c) => {
-    const body = await c.req.json<{ email?: string; password?: string; name?: string | null; installId?: string }>();
+  const EXISTS = { error: 'There is already an account with that email. Sign in instead.', code: 'exists' };
+
+  /** Step 1 of signing up: email a code. No account is made until it comes back to /signup. */
+  app.post('/v1/auth/email/signup/code', async (c) => {
+    const body = await c.req.json<{ email?: string; password?: string }>();
     const email = normaliseEmail(body.email ?? '');
     if (!validEmail(email)) return c.json({ error: 'Enter a valid email address' }, 400);
     const problem = passwordProblem(body.password);
     if (problem) return c.json({ error: problem }, 400);
-    if (users.byEmail(email)) return c.json({ error: 'There is already an account with that email. Sign in instead.', code: 'exists' }, 409);
+    if (users.byEmail(email)) return c.json(EXISTS, 409);
+    if (!mailReady()) return c.json({ error: 'We can’t email codes right now. Please try again later, or use Apple or Google.' }, 503);
+    if (tooManyCodes(email)) return c.json({ error: TOO_MANY_CODES }, 429);
+    if (tooManyFromIp(c.req.header('x-real-ip'))) return c.json({ error: 'Too many sign-ups from here. Please try again in an hour, or use Apple or Google.' }, 429);
+    const code = newCode();
+    signupCodes.save(email, await hashSecret(code), Date.now() + 15 * 60_000);
+    try {
+      await mail(email, signupCodeEmail(code));
+    } catch (e) {
+      log('mail failed', { err: String(e) });
+      return c.json({ error: 'We could not send the email. Please try again in a minute.' }, 502);
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post('/v1/auth/email/signup', async (c) => {
+    const body = await c.req.json<{ email?: string; password?: string; name?: string | null; installId?: string; code?: string }>();
+    const email = normaliseEmail(body.email ?? '');
+    if (!validEmail(email)) return c.json({ error: 'Enter a valid email address' }, 400);
+    const problem = passwordProblem(body.password);
+    if (problem) return c.json({ error: problem }, 400);
+    if (users.byEmail(email)) return c.json(EXISTS, 409);
+    const passwordHash = await hashSecret(body.password!);
+    if (body.code !== undefined) {
+      if (tooManyTries(email)) return c.json({ error: 'Too many tries. Wait 15 minutes and ask for a new code.' }, 429);
+      const hash = signupCodes.hash(email);
+      if (!(await checkSecret(String(body.code).trim(), hash)) || !signupCodes.take(email, hash!)) {
+        failed(email);
+        return c.json({ error: 'That code is wrong or has expired' }, 401);
+      }
+      failures.delete(email);
+    } else if (config.requireSignupCode) {
+      return c.json({ error: 'Please update Tracery to make an account with email.' }, 426);
+    }
+    // Checked again: scrambling the password takes a moment, and someone else may have signed up meanwhile.
+    if (users.byEmail(email)) return c.json(EXISTS, 409);
     const name = body.name?.trim().slice(0, 60) || null;
-    const fields = { email, password_hash: await hashSecret(body.password!) };
+    const fields = { email, password_hash: passwordHash };
     const guest = body.installId ? users.byInstall(body.installId) : undefined;
     const user =
       guest && !guest.apple_sub && !guest.google_sub && !guest.email
@@ -137,11 +187,11 @@ export function createApp(deps: AppDeps = {}) {
     if (!validEmail(email)) return c.json({ error: 'Enter a valid email address' }, 400);
     if (!mailReady()) return c.json({ error: 'Password reset by email is not switched on yet. Email hello@gettracery.com and we will sort it.' }, 503);
     // Counted for every address, with or without an account, so the limit gives nothing away either.
-    if (tooManyCodes(email)) return c.json({ error: 'We have already sent a few codes. Check your junk folder, or wait 15 minutes and try again.' }, 429);
+    if (tooManyCodes(email)) return c.json({ error: TOO_MANY_CODES }, 429);
     const user = users.byEmail(email);
     // Same answer whether or not the account exists, so this can't be used to find out who has one.
     if (user) {
-      const code = newResetCode();
+      const code = newCode();
       users.update(user.id, { reset_code_hash: await hashSecret(code), reset_expires: new Date(Date.now() + 15 * 60_000).toISOString() });
       try {
         await mail(email, resetCodeEmail(code));

@@ -58,8 +58,10 @@ export const api = {
     request<AuthResponse>('/v1/auth/apple', { method: 'POST', body: JSON.stringify({ identityToken, fullName, installId }) }),
   google: (idToken: string, installId: string) =>
     request<AuthResponse>('/v1/auth/google', { method: 'POST', body: JSON.stringify({ idToken, installId }) }),
-  emailSignUp: (email: string, password: string, name: string | null, installId: string) =>
-    request<AuthResponse>('/v1/auth/email/signup', { method: 'POST', body: JSON.stringify({ email, password, name, installId }) }),
+  emailSignUpCode: (email: string, password: string) =>
+    request<{ ok: true }>('/v1/auth/email/signup/code', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  emailSignUp: (email: string, password: string, name: string | null, installId: string, code: string) =>
+    request<AuthResponse>('/v1/auth/email/signup', { method: 'POST', body: JSON.stringify({ email, password, name, installId, code }) }),
   emailSignIn: (email: string, password: string, installId: string) =>
     request<AuthResponse>('/v1/auth/email/login', { method: 'POST', body: JSON.stringify({ email, password, installId }) }),
   emailForgot: (email: string) => request<{ ok: true }>('/v1/auth/email/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
