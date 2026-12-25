@@ -1,0 +1,27 @@
+# Checks that the iPhone app compiles on GitHub's Macs. Unsigned: needs no secrets and sends nothing anywhere.
+name: iOS compile check
+on:
+  push:
+    branches: [claude/project-thread-a1uv1y]
+    paths: [.github/workflows/ios-check.yml]
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - name: Pick the newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          xcodebuild -version
+      - run: npm ci
+      - run: npx expo prebuild -p ios
+      - run: |
+          set -o pipefail
+          xcodebuild -workspace ios/*.xcworkspace -scheme Tracery -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build | tail -60
