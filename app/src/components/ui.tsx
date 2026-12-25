@@ -1,7 +1,8 @@
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
-import type { ReactNode } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Platform,
   Pressable,
@@ -35,21 +36,45 @@ export const T = {
   Eyebrow: (p: TProps) => <Text {...p} style={[s.eyebrow, p.style]} />,
 };
 
-export function Screen({ children, scroll = false, padded = true, footer, style }: { children: ReactNode; scroll?: boolean; padded?: boolean; footer?: ReactNode; style?: StyleProp<ViewStyle> }) {
+export function Screen({ children, scroll = false, padded = true, header, footer, error, style }: { children: ReactNode; scroll?: boolean; padded?: boolean; /** Stays put while the page scrolls. */ header?: ReactNode; footer?: ReactNode; /** A red message above the footer, or floating over a full-bleed page so its canvas doesn't change size. */ error?: string | null; style?: StyleProp<ViewStyle> }) {
   const insets = useSafeAreaInsets();
   const pad = padded ? { paddingHorizontal: 24 } : null;
   return (
     <View style={[s.screen, { paddingTop: insets.top + 8 }]}>
+      {header ? <View style={pad}>{header}</View> : null}
       {scroll ? (
-        <ScrollView contentContainerStyle={[pad, { paddingBottom: 24, gap: 16 }, style]} showsVerticalScrollIndicator={false}>
+        // "handled": with the keyboard up, buttons in the page work on the first tap.
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[pad, { paddingBottom: 24, gap: 16 }, style]} showsVerticalScrollIndicator={false}>
           {children}
         </ScrollView>
       ) : (
         <View style={[{ flex: 1, gap: 16 }, pad, style]}>{children}</View>
       )}
+      {error && padded ? (
+        <View style={[pad, { paddingTop: 10, paddingBottom: footer ? 2 : 12 }]}>
+          <ErrorText style={{ textAlign: 'center' }}>{error}</ErrorText>
+        </View>
+      ) : null}
       {footer ? <View style={[pad, { paddingBottom: Math.max(insets.bottom, 16), paddingTop: 8, gap: 10 }]}>{footer}</View> : null}
+      {error && !padded ? (
+        <View pointerEvents="none" style={[s.floatingError, { top: insets.top + 64 }]}>
+          <ErrorText style={{ textAlign: 'center' }}>{error}</ErrorText>
+        </View>
+      ) : null}
     </View>
   );
+}
+
+/** The page's error message for `Screen`. Forgotten when the artist leaves the page, or after `hideAfterMs`. */
+export function useScreenError(hideAfterMs?: number) {
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!error || !hideAfterMs) return;
+    const timer = setTimeout(() => setError(null), hideAfterMs);
+    return () => clearTimeout(timer);
+  }, [error, hideAfterMs]);
+  useFocusEffect(useCallback(() => () => setError(null), []));
+  return [error, setError] as const;
 }
 
 /** Goes back, or home to the Library when there is nothing to go back to. */
@@ -108,6 +133,14 @@ const buttonVariants = {
   light: { box: { backgroundColor: colors.bone }, text: { color: colors.ink } },
   danger: { box: { borderWidth: 1, borderColor: colors.borderStrong }, text: { color: colors.danger } },
 } as const;
+
+/** A red message on the page, read out by VoiceOver when it appears. */
+export function ErrorText({ children, style }: { children: string; style?: StyleProp<TextStyle> }) {
+  useEffect(() => {
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(children);
+  }, [children]);
+  return <T.Small accessibilityRole="alert" accessibilityLiveRegion="polite" style={[{ color: colors.danger }, style]}>{children}</T.Small>;
+}
 
 export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   return <View style={[s.card, style]}>{children}</View>;
@@ -231,6 +264,7 @@ export const s = StyleSheet.create({
   small: { fontFamily: fonts.body, fontSize: 13, lineHeight: 18, color: colors.subtle },
   label: { fontFamily: fonts.semibold, fontSize: 15, color: colors.bone },
   eyebrow: { fontFamily: fonts.semibold, fontSize: 13, letterSpacing: 0.8, textTransform: 'uppercase', color: colors.accent },
+  floatingError: { position: 'absolute', left: 24, right: 24, padding: 12, borderRadius: radius.md, borderWidth: 1, borderColor: colors.danger, backgroundColor: colors.surface },
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48 },
   topSide: { minWidth: 64 },
   iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -10 },

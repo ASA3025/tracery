@@ -3,8 +3,9 @@ import { useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
-import { Button, IconButton, Screen, T } from '@/components/ui';
+import { Button, IconButton, Screen, T, useScreenError } from '@/components/ui';
 import { config } from '@/lib/config';
+import { errorText } from '@/lib/errors';
 import { PLANS, TOP_UP, type PlanId } from '@/lib/plans';
 import { isDowngrade, loadPrices, PurchaseCancelled, purchasesEnabled, restore, subscribe } from '@/lib/purchases';
 import { unlockStencil } from '@/lib/stencils';
@@ -18,6 +19,8 @@ export default function Paywall() {
   const [plan, setPlan] = useState<PlanId>('pro');
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<'buy' | 'restore' | null>(null);
+
+  const [error, setError] = useScreenError();
 
   useEffect(() => {
     void loadPrices().then(setPrices);
@@ -46,26 +49,28 @@ export default function Paywall() {
       ]);
       return;
     }
+    setError(null);
     setBusy('buy');
     try {
       await subscribe(plan);
       if (purchasesEnabled && isDowngrade(current, plan)) Alert.alert('Plan change booked', `You keep your current plan until the month you’ve paid for ends, then move to ${chosen.name}.`);
       await finish();
     } catch (e) {
-      if (!(e instanceof PurchaseCancelled)) Alert.alert('Purchase failed', (e as Error).message);
+      if (!(e instanceof PurchaseCancelled)) setError(`Purchase failed. ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
   };
 
   const doRestore = async () => {
+    setError(null);
     setBusy('restore');
     try {
       await restore();
       if (isSubscribed(useStore.getState().account)) await finish();
-      else Alert.alert('Nothing to restore', 'We could not find an active Tracery plan on this account.');
+      else setError('Nothing to restore. We could not find an active Tracery plan on this account.');
     } catch (e) {
-      Alert.alert('Restore failed', (e as Error).message);
+      setError(`Restore failed. ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
@@ -74,6 +79,7 @@ export default function Paywall() {
   return (
     <Screen
       scroll
+      error={error}
       footer={
         <>
           <Button title={`Start ${chosen.name} · ${price(chosen.productId, chosen.price)}/mo`} loading={busy === 'buy'} onPress={buy} />

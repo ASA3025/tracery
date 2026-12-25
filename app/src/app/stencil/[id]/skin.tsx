@@ -9,11 +9,12 @@ import { File, Paths } from 'expo-file-system';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture, usePinchGesture, useRotationGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
 
 import Slider from '@/components/Slider';
-import { Button, Screen, Segmented, T, TopBar } from '@/components/ui';
+import { Button, Screen, Segmented, T, TopBar, useScreenError } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { copyInto, writeBase64 } from '@/lib/files';
 import { newId } from '@/lib/id';
 import { formatLength } from '@/lib/print';
@@ -52,6 +53,7 @@ export default function SkinPreview() {
   const [ruler, setRuler] = useState<[Pt, Pt] | null>(null);
   const [rulerCm, setRulerCm] = useState(8);
   const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useScreenError(8000); // it floats over the canvas, so it can't stay
 
   const drag = useRef<{ kind: 'handle' | 'ruler'; index: number } | null>(null);
   const start = useRef<Place | null>(null);
@@ -169,7 +171,7 @@ export default function SkinPreview() {
   const pickPhoto = async (camera: boolean) => {
     if (camera) {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
-      if (!perm.granted) return Alert.alert('Camera access needed', 'Allow camera access in Settings to photograph the client’s skin.');
+      if (!perm.granted) return setError('Camera access is off. Turn it on for Tracery in your phone’s Settings to photograph the client’s skin.');
     }
     const res = camera
       ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 })
@@ -187,11 +189,12 @@ export default function SkinPreview() {
   };
 
   const run = async (key: string, fn: () => Promise<void>) => {
+    setError(null);
     setBusy(key);
     try {
       await fn();
     } catch (e) {
-      Alert.alert('Could not finish that', (e as Error).message);
+      setError(`Could not finish that. ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
@@ -235,7 +238,7 @@ export default function SkinPreview() {
   const rulerMid = ruler ? { x: (ruler[0].x + ruler[1].x) / 2, y: (ruler[0].y + ruler[1].y) / 2 } : null;
 
   return (
-    <Screen padded={false}>
+    <Screen padded={false} error={error}>
       <View style={{ paddingHorizontal: 24 }}>
         <TopBar title="Skin preview" onBack={() => router.back()} right={s.skinPhotoUri ? <Button variant="ghost" title="New photo" onPress={() => pickPhoto(true)} style={{ paddingHorizontal: 0 }} /> : undefined} />
       </View>

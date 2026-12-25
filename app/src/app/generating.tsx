@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Animated, Easing, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
-import { Button, Card, Screen, T, TopBar } from '@/components/ui';
+import { Button, Card, ErrorText, Screen, T, TopBar } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { useDraft } from '@/lib/draft';
+import { errorText } from '@/lib/errors';
 import { cancelStencil, makeStencil, newRequestId, StillWorking } from '@/lib/stencils';
 import { isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
@@ -17,6 +18,8 @@ export default function Generating() {
   const draft = useDraft();
   const [step, setStep] = useState(0);
   const cancelled = useRef(false);
+  /** Why it stopped. `late`: the server is still at it, so the stencil will turn up in the Library. */
+  const [stopped, setStopped] = useState<{ message: string; late: boolean } | null>(null);
   const [requestId] = useState(newRequestId);
   const scan = useRef(new Animated.Value(0)).current;
   const setOnboarded = useStore((s) => s.setOnboarded);
@@ -65,11 +68,7 @@ export default function Generating() {
           ]);
           return;
         }
-        if (e instanceof StillWorking) {
-          Alert.alert('Not finished yet', e.message, [{ text: 'OK', onPress: () => router.replace('/(tabs)') }]);
-          return;
-        }
-        Alert.alert('That one didn’t work', e.message, [{ text: 'OK', onPress: () => router.back() }]);
+        setStopped({ message: errorText(e), late: e instanceof StillWorking });
       });
     return () => {
       alive = false;
@@ -89,6 +88,27 @@ export default function Generating() {
 
   const title = `${draft.subject ?? 'Your photo'} · ${draft.style === 'outline' ? 'Outline' : 'Shaded'}`;
   const translateY = scan.interpolate({ inputRange: [0, 1], outputRange: [0, 246] });
+
+  if (stopped) {
+    return (
+      <Screen
+        footer={
+          stopped.late
+            ? <Button title="Go to Library" onPress={() => router.replace('/(tabs)')} />
+            : <Button title="Go back" onPress={() => router.back()} />
+        }
+      >
+        <TopBar left={<View />} title={title} />
+        <View style={styles.frame}>
+          <Image source={{ uri: draft.photoUri }} contentFit="cover" style={[StyleSheet.absoluteFill, { opacity: 0.55 }]} />
+        </View>
+        <View style={{ gap: 6 }}>
+          <T.Title accessibilityRole="header">{stopped.late ? 'Not finished yet' : 'That one didn’t work'}</T.Title>
+          {stopped.late ? <T.Body>{stopped.message}</T.Body> : <ErrorText style={{ fontSize: 15, lineHeight: 22 }}>{stopped.message}</ErrorText>}
+        </View>
+      </Screen>
+    );
+  }
 
   return (
     <Screen

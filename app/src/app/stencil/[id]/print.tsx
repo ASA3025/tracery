@@ -1,13 +1,14 @@
 import { Image } from 'expo-image';
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Button, Card, Chip, Pill, Screen, Segmented, T, Toggle, TopBar } from '@/components/ui';
+import { Button, Card, Chip, Pill, Screen, Segmented, T, Toggle, TopBar, useScreenError } from '@/components/ui';
 import {
   exportPixels, exportStencil, formatLength, heightFor, MARGIN_CM, MAX_WIDTH_CM, oneSheetWidthCm, PAPER_CM, PRINTERS, printInk,
   printStencil, sheetsFor, type ExportOptions,
 } from '@/lib/print';
+import { errorText } from '@/lib/errors';
 import { INKS } from '@/lib/render';
 import { useStencil, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
@@ -25,6 +26,7 @@ export default function PrintScreen() {
   const updateSettings = useStore((st) => st.updateSettings);
   const updateStencil = useStore((st) => st.updateStencil);
   const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useScreenError();
   // Thermal printers and tablets don't need flipping; inkjet stencil ink does.
   const mirrorFor = (p: Printer) => p === 'inkjet' && settings.mirror;
   const [mirror, setMirror] = useState(mirrorFor(settings.printer));
@@ -53,11 +55,12 @@ export default function PrintScreen() {
   const sheetH = ph * perCm;
 
   const run = async (key: string, fn: () => Promise<void>) => {
+    setError(null);
     setBusy(key);
     try {
       await fn();
     } catch (e) {
-      Alert.alert('Could not finish that', (e as Error).message);
+      setError(`Could not finish that. ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
@@ -66,6 +69,7 @@ export default function PrintScreen() {
   return (
     <Screen
       scroll
+      error={error}
       footer={
         <>
           <Button title={sheets > 1 ? `Print ${sheets} sheets at 100%` : 'Print at 100%'} loading={busy === 'print'} onPress={() => run('print', () => printStencil(s, opts))} />

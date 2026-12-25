@@ -6,7 +6,8 @@ import Slider from '@/components/Slider';
 import { GestureDetector, usePanGesture, usePinchGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
 
 import { Icon } from '@/components/Icon';
-import { Button, IconButton, Screen, Segmented, TopBar } from '@/components/ui';
+import { Button, IconButton, Screen, Segmented, TopBar, useScreenError } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { writeBase64 } from '@/lib/files';
 import { useStencil, useStore } from '@/lib/store';
 import { useLocalImage } from '@/lib/useLocalImage';
@@ -65,6 +66,7 @@ export default function TouchUp() {
   const [view, setView] = useState({ zoom: 1, ox: 0, oy: 0 });
   const zoom = view.zoom;
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useScreenError(8000); // it floats over the canvas, so it can't stay
   const [weight, setWeight] = useState<Weight>('0');
   const pinchStart = useRef<{ zoom: number; at: { x: number; y: number } } | null>(null);
   const current = useRef<Stroke | null>(null);
@@ -141,13 +143,14 @@ export default function TouchUp() {
   const save = async () => {
     if (!image) return;
     if (!strokes.length && weight === '0') return router.back();
+    setError(null);
     setSaving(true);
     try {
       const png = applyEdits(image, strokes, weightPx(weight, image)).encodeToBase64(ImageFormat.PNG, 100);
       updateStencil(s.id, { cleanUri: writeBase64(s.id, 'clean.png', png) });
       router.back();
     } catch (e) {
-      Alert.alert('Could not save', (e as Error).message);
+      setError(`Could not save. ${errorText(e)}`);
     } finally {
       setSaving(false);
     }
@@ -162,7 +165,7 @@ export default function TouchUp() {
   };
 
   return (
-    <Screen padded={false}>
+    <Screen padded={false} error={error}>
       <View style={{ paddingHorizontal: 24 }}>
         <TopBar
           left={<Button variant="ghost" title="Cancel" onPress={cancel} style={{ paddingHorizontal: 0 }} />}

@@ -3,7 +3,9 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 import { colors } from '@/lib/theme';
 
-export type IconName =
+type PasswordIcon = 'eye' | 'eyeOff';
+
+export type IconName = PasswordIcon
   | 'camera' | 'photos' | 'file' | 'plus' | 'library' | 'user' | 'gear' | 'back' | 'close'
   | 'erase' | 'pen' | 'check' | 'printer' | 'undo' | 'chevron' | 'face' | 'sparkle' | 'trash' | 'share' | 'bold' | 'search' | 'more';
 
@@ -12,6 +14,8 @@ export function Icon({ name, size = 22, color = colors.bone, strokeWidth = 1.8 }
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24">
       {name === 'camera' && (<><Path {...p} d="M4 8h3l2-3h6l2 3h3v11H4z" /><Circle {...p} cx="12" cy="13" r="3.5" /></>)}
+      {name === 'eye' && (<><Path {...p} d="M2.5 12C5 7.5 8.3 5.5 12 5.5s7 2 9.5 6.5c-2.5 4.5-5.8 6.5-9.5 6.5S5 16.5 2.5 12z" /><Circle {...p} cx="12" cy="12" r="3" /></>)}
+      {name === 'eyeOff' && (<><Path {...p} d="M2.5 12C5 7.5 8.3 5.5 12 5.5s7 2 9.5 6.5c-2.5 4.5-5.8 6.5-9.5 6.5S5 16.5 2.5 12z" /><Circle {...p} cx="12" cy="12" r="3" /><Path {...p} d="M4 4l16 16" /></>)}
       {name === 'photos' && (<><Rect {...p} x="3.5" y="4.5" width="17" height="15" rx="3" /><Path {...p} d="M3.5 16l5-5 4 4 3-3 5 5" /><Circle {...p} cx="15.5" cy="9" r="1.5" /></>)}
       {name === 'file' && (<><Path {...p} d="M6 3.5h8l4 4v13H6z" /><Path {...p} d="M14 3.5v4h4" /></>)}
       {name === 'plus' && <Path {...p} d="M12 5v14M5 12h14" />}

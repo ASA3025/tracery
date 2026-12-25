@@ -5,6 +5,7 @@
   "dependencies": {
     "@expo-google-fonts/bricolage-grotesque": "^0.4.2",
     "@expo-google-fonts/inter": "^0.4.3",
+    "@expo-google-fonts/newsreader": "^0.4.1",
     "@expo/ui": "~58.1.2",
     "@react-native-google-signin/google-signin": "^17.0.0",
     "@shopify/react-native-skia": "2.14.0",

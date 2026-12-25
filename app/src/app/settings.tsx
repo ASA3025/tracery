@@ -2,9 +2,10 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { ActionSheetIOS, Alert, Linking, Platform, View } from 'react-native';
 
-import { Button, Group, Row, Screen, Segmented, Toggle, TopBar } from '@/components/ui';
+import { Button, Group, Row, Screen, Segmented, Toggle, TopBar, useScreenError } from '@/components/ui';
 import { api } from '@/lib/api';
 import { config, isDemoMode } from '@/lib/config';
+import { errorText } from '@/lib/errors';
 import { useStore } from '@/lib/store';
 import { backupAvailable, pendingBackup, syncLibrary } from '@/lib/sync';
 import type { LineWeight, Paper, StencilStyle, Units } from '@/lib/types';
@@ -23,6 +24,7 @@ function pick<V extends string>(title: string, options: readonly V[], onPick: (v
 export default function Settings() {
   const settings = useStore((s) => s.settings);
   const update = useStore((s) => s.updateSettings);
+  const [error, setError] = useScreenError();
   const signOut = useStore((s) => s.signOut);
   const clearLibrary = useStore((s) => s.clearLibrary);
   const [leaving, setLeaving] = useState(false);
@@ -75,10 +77,11 @@ export default function Settings() {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
+          setError(null);
           try {
             if (!isDemoMode) await api.deleteAccount();
           } catch (e) {
-            return Alert.alert('Could not delete', (e as Error).message);
+            return setError(`Could not delete your account. ${errorText(e)}`);
           }
           clearLibrary();
           leave();
@@ -87,7 +90,7 @@ export default function Settings() {
     ]);
 
   return (
-    <Screen scroll>
+    <Screen scroll error={error}>
       <TopBar title="Settings" />
       <Group title="Stencil defaults">
         <Row label="Default style" value={settings.defaultStyle === 'outline' ? 'Outline' : 'Shaded'} onPress={() => pick('Default style', ['Outline', 'Shaded'] as const, (v) => update({ defaultStyle: v.toLowerCase() as StencilStyle }))} />
