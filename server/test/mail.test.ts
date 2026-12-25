@@ -47,11 +47,12 @@ test('with a key, the code goes out through Resend and resets the password', asy
   assert.deepEqual(last!.body.to, ['mail@example.com']);
   assert.equal(last!.body.from, 'Tracery <hello@gettracery.com>');
   const code = /(\d{6})/.exec(last!.body.text)![1]!;
+  assert.ok(last!.body.html.includes(`>${code}<`), 'the designed version shows the same code');
   assert.equal((await post('/v1/auth/email/reset', { email: 'mail@example.com', code, password: 'second-password' })).status, 200);
 });
 
 test('a refusal from Resend is an error, not a silent success', async () => {
   status = 403;
-  await assert.rejects(sendMail('x@example.com', 'Hi', 'Hello'), /Resend 403.*not verified/);
+  await assert.rejects(sendMail('x@example.com', { subject: 'Hi', text: 'Hello', html: '<p>Hello</p>' }), /Resend 403.*not verified/);
   assert.equal((await post('/v1/auth/email/forgot', { email: 'mail@example.com' })).status, 502);
 });

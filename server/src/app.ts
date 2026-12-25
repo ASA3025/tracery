@@ -11,6 +11,7 @@ import { makeStencilImage, normalisePhoto } from './engine/index.js';
 import type { Detail, LineWeight, StencilStyle } from './engine/types.js';
 import { watermark } from './engine/watermark.js';
 import { PLANS, TOP_UP, type PlanId } from './plans.js';
+import { resetCodeEmail } from './emails.js';
 import { mailConfigured, sendMail, type Mailer } from './mail.js';
 import { handleRevenueCatEvent, syncFromRevenueCat } from './revenuecat.js';
 import { storage, validLibraryId, validLibraryName } from './storage.js';
@@ -143,7 +144,7 @@ export function createApp(deps: AppDeps = {}) {
       const code = newResetCode();
       users.update(user.id, { reset_code_hash: await hashSecret(code), reset_expires: new Date(Date.now() + 15 * 60_000).toISOString() });
       try {
-        await mail(email, 'Your Tracery reset code', `Your code to reset your Tracery password is ${code}.\n\nIt works for 15 minutes. If you did not ask for this, ignore this email.`);
+        await mail(email, resetCodeEmail(code));
       } catch (e) {
         log('mail failed', { err: String(e) });
         return c.json({ error: 'We could not send the email. Please try again in a minute.' }, 502);

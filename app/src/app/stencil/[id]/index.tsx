@@ -1,6 +1,6 @@
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { CollectionPicker } from '@/components/CollectionPicker';
 import { BeforeAfter, StencilView } from '@/components/StencilView';
@@ -15,6 +15,8 @@ import type { Detail, StencilStyle } from '@/lib/types';
 export default function Preview() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const s = useStencil(id);
+  // The compare slider grows on tall phones instead of leaving a gap above the buttons.
+  const compareHeight = Math.round(Math.min(620, Math.max(360, useWindowDimensions().height - 420)));
   const account = useStore((st) => st.account);
   const removeStencil = useStore((st) => st.removeStencil);
   const [busy, setBusy] = useState(false);
@@ -93,7 +95,7 @@ export default function Preview() {
       {s.lettering ? (
         <StencilView uri={s.cleanUri ?? s.previewUri} style={{ height: 260 }} />
       ) : (
-        <BeforeAfter photoUri={s.sourceUri} stencilUri={s.cleanUri ?? s.previewUri} height={400} />
+        <BeforeAfter photoUri={s.sourceUri} stencilUri={s.cleanUri ?? s.previewUri} height={compareHeight} />
       )}
       {s.lettering ? (
         <View style={styles.row}>
