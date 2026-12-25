@@ -8,7 +8,10 @@ permissions:
   contents: read
 jobs:
   compile:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix: { runner: [xcode-27, macos-26-intel] }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults: { run: { working-directory: app } }
     steps:
@@ -23,5 +26,5 @@ jobs:
       - run: npm ci
       - run: npx expo prebuild -p ios
       - run: |
-          set -o pipefail
-          xcodebuild -workspace ios/*.xcworkspace -scheme Tracery -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build | tail -60
+          xcodebuild -workspace ios/*.xcworkspace -scheme Tracery -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || { grep -E 'error:|FAILED' build.log | head -40; tail -40 build.log; exit 1; }
+          tail -5 build.log
