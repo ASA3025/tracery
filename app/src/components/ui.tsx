@@ -35,13 +35,15 @@ export const T = {
   Eyebrow: (p: TProps) => <Text {...p} style={[s.eyebrow, p.style]} />,
 };
 
-export function Screen({ children, scroll = false, padded = true, footer, style }: { children: ReactNode; scroll?: boolean; padded?: boolean; footer?: ReactNode; style?: StyleProp<ViewStyle> }) {
+export function Screen({ children, scroll = false, padded = true, header, footer, style }: { children: ReactNode; scroll?: boolean; padded?: boolean; /** Stays put while the page scrolls. */ header?: ReactNode; footer?: ReactNode; style?: StyleProp<ViewStyle> }) {
   const insets = useSafeAreaInsets();
   const pad = padded ? { paddingHorizontal: 24 } : null;
   return (
     <View style={[s.screen, { paddingTop: insets.top + 8 }]}>
+      {header ? <View style={pad}>{header}</View> : null}
       {scroll ? (
-        <ScrollView contentContainerStyle={[pad, { paddingBottom: 24, gap: 16 }, style]} showsVerticalScrollIndicator={false}>
+        // "handled": with the keyboard up, buttons in the page work on the first tap.
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[pad, { paddingBottom: 24, gap: 16 }, style]} showsVerticalScrollIndicator={false}>
           {children}
         </ScrollView>
       ) : (

@@ -19,6 +19,9 @@ export const colors = {
   paper: '#F4EFE6', // stencil paper
   line: '#4B3FA8', // stencil line colour on screen
   danger: '#E0563B',
+  warning: '#E8A33D',
+  good: '#A9C95A',
+  success: '#5CC489',
   white: '#FFFFFF',
 } as const;
 
@@ -28,6 +31,7 @@ export const fonts = {
   body: 'Inter_400Regular',
   medium: 'Inter_500Medium',
   semibold: 'Inter_600SemiBold',
+  serif: 'Newsreader_400Regular', // sign-in tagline
 } as const;
 
 export const radius = { sm: 10, md: 14, lg: 18, xl: 22, pill: 99 } as const;
