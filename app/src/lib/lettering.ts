@@ -75,6 +75,34 @@ export function placeLine(advances: number[], spacing: number, arcDeg: number): 
   });
 }
 
+/**
+ * Bends a point of a straight line of lettering onto an arc, so joined-up script
+ * stays joined (the outlines bend, instead of each letter being turned on its own).
+ * The line runs from x = -length/2 to length/2 with its baseline at y = 0 (y down).
+ * Arch up: the circle's centre is below, so letter tops fan out and the baseline
+ * keeps its length. Dip: the centre is above, so letter tops would crowd together;
+ * there the length is kept near the top of the letters instead and the feet fan out.
+ */
+export function arcWarp(length: number, arcDeg: number, ascent: number): ((x: number, y: number) => { x: number; y: number }) | null {
+  const angle = (Math.abs(arcDeg) * Math.PI) / 180;
+  if (angle < 0.01 || length <= 0) return null;
+  const ref = length / angle; // radius of the line whose length is kept
+  if (arcDeg > 0) {
+    return (x, y) => {
+      const t = x / ref;
+      const R = ref - y;
+      return { x: R * Math.sin(t), y: ref - R * Math.cos(t) };
+    };
+  }
+  const top = 0.75 * ascent;
+  const r = ref + top; // baseline radius; the line `top` above it keeps the length
+  return (x, y) => {
+    const t = x / ref;
+    const R = r + y;
+    return { x: R * Math.sin(t), y: -r + R * Math.cos(t) };
+  };
+}
+
 export type Box = { x: number; y: number; width: number; height: number };
 
 /**
