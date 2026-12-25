@@ -3,8 +3,10 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 import { colors } from '@/lib/theme';
 
-export type IconName =
-  | 'eye' | 'eyeOff' | 'camera' | 'photos' | 'file' | 'plus' | 'library' | 'user' | 'gear' | 'back' | 'close'
+type PasswordIcon = 'eye' | 'eyeOff';
+
+export type IconName = PasswordIcon
+  | 'camera' | 'photos' | 'file' | 'plus' | 'library' | 'user' | 'gear' | 'back' | 'close'
   | 'erase' | 'pen' | 'check' | 'printer' | 'undo' | 'chevron' | 'face' | 'sparkle' | 'trash' | 'share' | 'bold';
 
 export function Icon({ name, size = 22, color = colors.bone, strokeWidth = 1.8 }: { name: IconName; size?: number; color?: string; strokeWidth?: number }) {
