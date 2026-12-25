@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { createApp } from '../src/app.js';
-import { resetDb } from '../src/db.js';
+import { getDb, migrate, resetDb } from '../src/db.js';
 import { AiRefused } from '../src/engine/gemini.js';
 import { sampleDrawing, samplePhoto } from './helpers.js';
 
@@ -293,6 +293,51 @@ test('after signing out, "continue without an account" gives a fresh guest, not 
   // Signing in again still finds the real account.
   const back = (await (await postJson('/v1/auth/email/login', { email: 'out@example.com', password: 'hunter2hunter2' })).json()) as { account: Record<string, any> };
   assert.equal(back.account.userId, up.account.userId);
+});
+
+/** A phone whose trial went to an account that then signed out: the next guest on it starts with none. */
+async function signedOutPhone(installId: string, email: string) {
+  await guest(installId);
+  await postJson('/v1/auth/email/signup', { email, password: 'hunter2hunter2', installId });
+  return guest(installId);
+}
+
+test('a new account made on a signed-out phone gets its own 3 free stencils', async () => {
+  const g = await signedOutPhone('install-second-1', 'first@example.com');
+  assert.equal(g.account.freeLeft, 0);
+  const res = await postJson('/v1/auth/email/signup', { email: 'second@example.com', password: 'hunter2hunter2', installId: 'install-second-1' });
+  const up = (await res.json()) as { token: string; account: Record<string, any> };
+  assert.equal(up.account.userId, g.account.userId);
+  assert.equal(up.account.freeLeft, 3);
+  // Used up, signed out and signed back in: still used up. Guests on this phone still get none.
+  for (let i = 0; i < 3; i++) await makeStencil(up.token);
+  assert.equal((await guest('install-second-1')).account.freeLeft, 0);
+  const back = (await (await postJson('/v1/auth/email/login', { email: 'second@example.com', password: 'hunter2hunter2', installId: 'install-second-1' })).json()) as { account: Record<string, any> };
+  assert.equal(back.account.freeLeft, 0);
+});
+
+test('a guest who used the free stencils does not get more by signing up', async () => {
+  const g = await guest('install-used-1');
+  for (let i = 0; i < 3; i++) await makeStencil(g.token);
+  const up = (await (await postJson('/v1/auth/email/signup', { email: 'used@example.com', password: 'hunter2hunter2', installId: 'install-used-1' })).json()) as { account: Record<string, any> };
+  assert.equal(up.account.freeLeft, 0);
+});
+
+test('upgrading the database gives back free stencils that accounts wrongly started without', async () => {
+  const waiting = await signedOutPhone('install-old-1', 'old1@example.com');
+  const missed = await signedOutPhone('install-old-2', 'old2@example.com');
+  const spent = await guest('install-old-3');
+  for (let i = 0; i < 3; i++) await makeStencil(spent.token);
+  // Put the database back to how the old server left it.
+  const db = getDb();
+  db.prepare('UPDATE users SET email = ? WHERE id = ?').run('missed@example.com', missed.account.userId);
+  db.prepare('UPDATE users SET email = ? WHERE id = ?').run('spent@example.com', spent.account.userId);
+  db.exec('ALTER TABLE users DROP COLUMN trial_withheld');
+  migrate(db);
+  const row = (id: string) => db.prepare('SELECT free_left, trial_withheld FROM users WHERE id = ?').get(id) as { free_left: number; trial_withheld: number };
+  assert.deepEqual({ ...row(missed.account.userId) }, { free_left: 3, trial_withheld: 0 });
+  assert.deepEqual({ ...row(waiting.account.userId) }, { free_left: 0, trial_withheld: 1 });
+  assert.deepEqual({ ...row(spent.account.userId) }, { free_left: 0, trial_withheld: 0 });
 });
 
 test('library backup: signed-in artists can save, list, download and delete stencils', async () => {
