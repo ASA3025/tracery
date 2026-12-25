@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
-import { useEffect, type ReactNode } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -36,7 +36,7 @@ export const T = {
   Eyebrow: (p: TProps) => <Text {...p} style={[s.eyebrow, p.style]} />,
 };
 
-export function Screen({ children, scroll = false, padded = true, header, footer, style }: { children: ReactNode; scroll?: boolean; padded?: boolean; /** Stays put while the page scrolls. */ header?: ReactNode; footer?: ReactNode; style?: StyleProp<ViewStyle> }) {
+export function Screen({ children, scroll = false, padded = true, header, footer, error, style }: { children: ReactNode; scroll?: boolean; padded?: boolean; /** Stays put while the page scrolls. */ header?: ReactNode; footer?: ReactNode; /** A red message above the footer, or floating over a full-bleed page so its canvas doesn't change size. */ error?: string | null; style?: StyleProp<ViewStyle> }) {
   const insets = useSafeAreaInsets();
   const pad = padded ? { paddingHorizontal: 24 } : null;
   return (
@@ -50,9 +50,31 @@ export function Screen({ children, scroll = false, padded = true, header, footer
       ) : (
         <View style={[{ flex: 1, gap: 16 }, pad, style]}>{children}</View>
       )}
+      {error && padded ? (
+        <View style={[pad, { paddingTop: 10, paddingBottom: footer ? 2 : 12 }]}>
+          <ErrorText style={{ textAlign: 'center' }}>{error}</ErrorText>
+        </View>
+      ) : null}
       {footer ? <View style={[pad, { paddingBottom: Math.max(insets.bottom, 16), paddingTop: 8, gap: 10 }]}>{footer}</View> : null}
+      {error && !padded ? (
+        <View pointerEvents="none" style={[s.floatingError, { top: insets.top + 64 }]}>
+          <ErrorText style={{ textAlign: 'center' }}>{error}</ErrorText>
+        </View>
+      ) : null}
     </View>
   );
+}
+
+/** The page's error message for `Screen`. Forgotten when the artist leaves the page, or after `hideAfterMs`. */
+export function useScreenError(hideAfterMs?: number) {
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!error || !hideAfterMs) return;
+    const timer = setTimeout(() => setError(null), hideAfterMs);
+    return () => clearTimeout(timer);
+  }, [error, hideAfterMs]);
+  useFocusEffect(useCallback(() => () => setError(null), []));
+  return [error, setError] as const;
 }
 
 /** Goes back, or home to the Library when there is nothing to go back to. */
@@ -242,6 +264,7 @@ export const s = StyleSheet.create({
   small: { fontFamily: fonts.body, fontSize: 13, lineHeight: 18, color: colors.subtle },
   label: { fontFamily: fonts.semibold, fontSize: 15, color: colors.bone },
   eyebrow: { fontFamily: fonts.semibold, fontSize: 13, letterSpacing: 0.8, textTransform: 'uppercase', color: colors.accent },
+  floatingError: { position: 'absolute', left: 24, right: 24, padding: 12, borderRadius: radius.md, borderWidth: 1, borderColor: colors.danger, backgroundColor: colors.surface },
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48 },
   topSide: { minWidth: 64 },
   iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -10 },

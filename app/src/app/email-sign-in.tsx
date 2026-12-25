@@ -7,7 +7,7 @@ import { Button, ErrorText, Screen, T, TopBar } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { resetPassword, sendResetCode, signInWithEmail, signUpWithEmail } from '@/lib/auth';
 import { PASSWORD_MIN, passwordStrength } from '@/lib/password';
-import { emailFormError, type EmailMode as Mode, type FormError } from '@/lib/signInErrors';
+import { emailFormError, type EmailMode as Mode, type FormError } from '@/lib/errors';
 import { useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 

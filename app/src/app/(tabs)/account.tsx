@@ -2,7 +2,8 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Button, Card, Group, IconButton, Row, Screen, T, UsageMeter } from '@/components/ui';
+import { Button, Card, Group, IconButton, Row, Screen, T, UsageMeter, useScreenError } from '@/components/ui';
+import { errorText } from '@/lib/errors';
 import { planById, TOP_UP } from '@/lib/plans';
 import { buyTopUp, manageSubscription, PurchaseCancelled, purchasesEnabled, restore } from '@/lib/purchases';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
@@ -17,16 +18,18 @@ const via = { apple: 'Signed in with Apple', google: 'Signed in with Google', em
 export default function Account() {
   const account = useStore((s) => s.account);
   const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useScreenError();
   const plan = planById(account.plan);
   const subscribed = isSubscribed(account);
 
   const run = async (key: string, fn: () => Promise<void>, ok?: string) => {
+    setError(null);
     setBusy(key);
     try {
       await fn();
       if (ok) Alert.alert(ok);
     } catch (e) {
-      if (!(e instanceof PurchaseCancelled)) Alert.alert('Something went wrong', (e as Error).message);
+      if (!(e instanceof PurchaseCancelled)) setError(`Something went wrong. ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
@@ -36,13 +39,13 @@ export default function Account() {
     run('restore', async () => {
       await restore();
       if (isSubscribed(useStore.getState().account)) Alert.alert('Purchases restored');
-      else Alert.alert('Nothing to restore', 'We could not find an active Tracery plan on this account.');
+      else setError('Nothing to restore. We could not find an active Tracery plan on this account.');
     });
 
   const initial = (account.artistName ?? 'A').trim().charAt(0).toUpperCase();
 
   return (
-    <Screen scroll>
+    <Screen scroll error={error}>
       <View style={styles.header}>
         <T.Title accessibilityRole="header" style={{ fontSize: 28 }}>Account</T.Title>
         <IconButton name="gear" label="Settings" onPress={() => router.push('/settings')} />
