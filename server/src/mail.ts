@@ -1,19 +1,20 @@
-import nodemailer from 'nodemailer';
-
 import { config } from './config.js';
 
-export const mailConfigured = () => Boolean(config.smtp.host && config.smtp.user && config.smtp.pass);
+export const mailConfigured = () => Boolean(config.mail.resendApiKey);
 
 export type Mailer = (to: string, subject: string, text: string) => Promise<void>;
 
-let transport: ReturnType<typeof nodemailer.createTransport> | null = null;
-
+/** Sends one plain-text email through Resend. Throws if Resend does not accept it. */
 export const sendMail: Mailer = async (to, subject, text) => {
-  transport ??= nodemailer.createTransport({
-    host: config.smtp.host,
-    port: config.smtp.port,
-    secure: config.smtp.port === 465,
-    auth: { user: config.smtp.user, pass: config.smtp.pass },
+  const res = await fetch(`${config.mail.apiUrl}/emails`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.mail.resendApiKey}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'tracery-server',
+    },
+    body: JSON.stringify({ from: config.mail.from, to: [to], subject, text }),
+    signal: AbortSignal.timeout(10_000),
   });
-  await transport.sendMail({ from: config.smtp.from, to, subject, text });
+  if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 300)}`);
 };

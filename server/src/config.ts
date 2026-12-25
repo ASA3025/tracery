@@ -30,13 +30,11 @@ export const config = {
   },
   apple: { bundleId: env.APPLE_BUNDLE_ID ?? 'com.gettracery.app' },
   google: { clientIds: (env.GOOGLE_CLIENT_IDS ?? '').split(',').filter(Boolean) },
-  /** Outgoing mail for password-reset codes, e.g. Zoho: smtp.zoho.eu, 465, hello@gettracery.com + an app password. */
-  smtp: {
-    host: env.SMTP_HOST ?? '',
-    port: Number(env.SMTP_PORT ?? 465),
-    user: env.SMTP_USER ?? '',
-    pass: env.SMTP_PASS ?? '',
-    from: env.SMTP_FROM ?? 'Tracery <hello@gettracery.com>',
+  /** Outgoing mail (password-reset codes) through Resend's HTTPS API: Railway blocks SMTP below its Pro plan. */
+  mail: {
+    resendApiKey: env.RESEND_API_KEY ?? '',
+    from: env.MAIL_FROM ?? 'Tracery <hello@gettracery.com>',
+    apiUrl: env.RESEND_API_URL ?? 'https://api.resend.com',
   },
   freeAiStencils: Number(env.FREE_AI_STENCILS ?? 3),
   /** Emails that joined the website waitlist (comma or newline separated). Each gets a one-off bonus of free AI stencils. */

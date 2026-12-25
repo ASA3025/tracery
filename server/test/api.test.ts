@@ -200,6 +200,15 @@ test('password reset by emailed code', async () => {
   assert.equal((await postJson('/v1/auth/email/login', { email: 'r@example.com', password: 'second-password' })).status, 200);
 });
 
+test('reset codes are limited per email, whether or not it has an account', async () => {
+  await postJson('/v1/auth/email/signup', { email: 'flood@example.com', password: 'first-password' });
+  for (const email of ['flood@example.com', 'no-account@example.com']) {
+    for (let i = 0; i < 3; i++) assert.equal((await postJson('/v1/auth/email/forgot', { email })).status, 200);
+    assert.equal((await postJson('/v1/auth/email/forgot', { email })).status, 429);
+  }
+  assert.equal(sent.length, 3);
+});
+
 test('too many wrong passwords are slowed down', async () => {
   await postJson('/v1/auth/email/signup', { email: 'l@example.com', password: 'right-password' });
   for (let i = 0; i < 10; i++) await postJson('/v1/auth/email/login', { email: 'l@example.com', password: 'wrong-password' });
