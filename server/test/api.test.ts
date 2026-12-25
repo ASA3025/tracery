@@ -18,7 +18,7 @@ const app = createApp({
     return sampleDrawing();
   },
   analyze: async () => ({ subject: 'Rose', category: 'Flowers', portrait: false }),
-  mail: async (to, _subject, text) => {
+  mail: async (to, { text }) => {
     sent.push({ to, text });
   },
   mailReady: () => true,
