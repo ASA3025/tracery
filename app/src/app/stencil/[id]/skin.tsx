@@ -12,6 +12,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture, usePinchGesture, useRotationGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
 
+import { LengthStepper } from '@/components/LengthStepper';
 import Slider from '@/components/Slider';
 import { Button, Screen, Segmented, T, TopBar, useScreenError } from '@/components/ui';
 import { errorText } from '@/lib/errors';
@@ -370,11 +371,7 @@ export default function SkinPreview() {
               <T.Small>Drag the yellow ends across something you know on the photo, like the wrist or a ruler on the skin, and set its length.</T.Small>
               <View style={styles.rowBetween}>
                 <T.Label>Yellow line is</T.Label>
-                <View style={styles.stepper}>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Shorter" onPress={() => setRulerCm((v) => Math.max(1, Math.round((v - 0.5) * 10) / 10))} style={styles.stepBtn}><Text style={styles.stepText}>−</Text></Pressable>
-                  <Text style={styles.stepValue}>{formatLength(rulerCm, settings.units)}</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Longer" onPress={() => setRulerCm((v) => Math.round((v + 0.5) * 10) / 10)} style={styles.stepBtn}><Text style={styles.stepText}>+</Text></Pressable>
-                </View>
+                <LengthStepper label="Yellow line" smallerLabel="Shorter" biggerLabel="Longer" value={rulerCm} units={settings.units} min={1} max={100} onChange={setRulerCm} />
               </View>
               {realWidthCm ? (
                 <Button variant="secondary" title={`Print at this size (${formatLength(realWidthCm, settings.units)})`} onPress={() => { updateStencil(s.id, { widthCm: Math.round(realWidthCm * 10) / 10 }); router.push(`/stencil/${s.id}/print`); }} />
@@ -404,8 +401,4 @@ const styles = StyleSheet.create({
   swatchOn: { borderColor: colors.bone },
   badge: { fontFamily: fonts.semibold, fontSize: 12, color: colors.ink, backgroundColor: '#FFD84D', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, overflow: 'hidden' },
   sizeBadge: { position: 'absolute', top: 12, alignSelf: 'center' },
-  stepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  stepBtn: { width: 40, height: 40, borderRadius: 12, borderWidth: 1, borderColor: colors.borderStrong, alignItems: 'center', justifyContent: 'center' },
-  stepText: { fontFamily: fonts.semibold, fontSize: 20, color: colors.bone },
-  stepValue: { fontFamily: fonts.semibold, fontSize: 15, color: colors.bone, minWidth: 64, textAlign: 'center' },
 });
