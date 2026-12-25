@@ -65,7 +65,7 @@ export const api = {
   emailForgot: (email: string) => request<{ ok: true }>('/v1/auth/email/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
   emailReset: (email: string, code: string, password: string) =>
     request<AuthResponse>('/v1/auth/email/reset', { method: 'POST', body: JSON.stringify({ email, code, password }) }),
-  me: () => request<{ account: Partial<Account> }>('/v1/me'),
+  me: () => request<{ account: Partial<Account>; token?: string }>('/v1/me'),
   updateProfile: (p: { artistName?: string; studio?: string }) =>
     request<{ account: Partial<Account> }>('/v1/me', { method: 'PATCH', body: JSON.stringify(p) }),
   deleteAccount: () => request<{ ok: true }>('/v1/me', { method: 'DELETE' }),

@@ -289,11 +289,15 @@ test('tester accounts (TESTER_EMAILS / TESTER_USER_IDS) get unlimited clean sten
 
 test('after signing out, "continue without an account" gives a fresh guest, not the signed-in account', async () => {
   const g = await guest('install-signout-1');
-  const up = (await (await postJson('/v1/auth/email/signup', { email: 'out@example.com', password: 'hunter2hunter2', installId: 'install-signout-1' })).json()) as { account: Record<string, any> };
+  const up = (await (await postJson('/v1/auth/email/signup', { email: 'out@example.com', password: 'hunter2hunter2', installId: 'install-signout-1' })).json()) as { token: string; account: Record<string, any> };
   assert.equal(up.account.userId, g.account.userId); // the guest was upgraded
   // An expired session on the same phone still resumes the real account.
   const resumed = (await (await postJson('/v1/auth/guest', { installId: 'install-signout-1', resume: true })).json()) as { account: Record<string, any> };
   assert.equal(resumed.account.userId, up.account.userId);
+
+  // Opening the app renews the session, so it doesn't run out for people who use it.
+  const opened = (await (await app.request('/v1/me', { headers: { Authorization: `Bearer ${up.token}` } })).json()) as { token: string };
+  assert.equal((await app.request('/v1/me', { headers: { Authorization: `Bearer ${opened.token}` } })).status, 200);
   // Signed out, then "Continue without an account": a new guest, with this phone's free trial already used.
   const fresh = await guest('install-signout-1');
   assert.notEqual(fresh.account.userId, up.account.userId);

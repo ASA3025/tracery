@@ -219,7 +219,8 @@ export function createApp(deps: AppDeps = {}) {
     return next();
   });
 
-  app.get('/v1/me', (c) => c.json({ account: publicAccount(c.get('user')) }));
+  // Called at every launch. The new token keeps anyone who uses the app signed in for good.
+  app.get('/v1/me', (c) => session(c, c.get('user')));
 
   app.patch('/v1/me', async (c) => {
     const body = await c.req.json<{ artistName?: string; studio?: string }>();

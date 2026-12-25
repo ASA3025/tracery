@@ -47,8 +47,9 @@ export async function bootstrapSession() {
     setAuthToken(account.token);
     if (account.userId) configurePurchases(account.userId);
     try {
-      const { account: fresh } = await api.me();
-      useStore.getState().updateAccount(fresh);
+      const { account: fresh, token } = await api.me();
+      if (token) setAuthToken(token);
+      useStore.getState().updateAccount({ ...fresh, ...(token ? { token } : {}) });
       return;
     } catch (e) {
       // Expired session: get a fresh one. Offline: keep the old one and try again next launch.
@@ -91,12 +92,15 @@ export async function signInWithApple() {
  * artist just signed out of.
  */
 export async function refreshSession() {
-  const via = useStore.getState().account.signedInWith;
+  const { signedInWith: via, userId: before } = useStore.getState().account;
   useStore.getState().updateAccount({ token: null });
   setAuthToken(null);
   if (isDemoMode) return;
   const { token, account } = await api.guest(await installId(), via !== null);
-  apply(token, account, via ?? 'guest');
+  // A different account means theirs couldn't be resumed (deleted on another phone, or signed in here but
+  // made elsewhere). Say so by showing a guest, rather than a guest's credits under their name.
+  const same = !before || account.userId === before;
+  apply(token, account, same ? (via ?? 'guest') : 'guest');
 }
 
 // ---------- Google ----------
