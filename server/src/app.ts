@@ -47,10 +47,10 @@ export function createApp(deps: AppDeps = {}) {
     // This phone's account was upgraded to Apple/Google/email. `resume` (an expired session) keeps
     // using it; otherwise the artist signed out and chose "Continue without an account", so they
     // must not land back in that account. They get a fresh guest with no free stencils: this
-    // phone's free trial was already used.
+    // phone's free trial was already used. Signing up from there gives the new account its own.
     if (user && hasIdentity(user) && !resume) {
       users.detachInstall(user.id);
-      user = users.update(users.create({ install_id: installId }).id, { free_left: 0 });
+      user = users.update(users.create({ install_id: installId }).id, { free_left: 0, trial_withheld: 1 });
     }
     return session(c, user ?? users.create({ install_id: installId }));
   });
@@ -113,7 +113,7 @@ export function createApp(deps: AppDeps = {}) {
     const guest = body.installId ? users.byInstall(body.installId) : undefined;
     const user =
       guest && !guest.apple_sub && !guest.google_sub && !guest.email
-        ? users.update(guest.id, { ...fields, artist_name: guest.artist_name ?? name })
+        ? users.update(guest.id, { ...fields, ...ownTrial(guest), artist_name: guest.artist_name ?? name })
         : users.update(users.create({ artist_name: name }).id, fields);
     return session(c, claimWaitlist(user, email));
   });
@@ -173,6 +173,12 @@ export function createApp(deps: AppDeps = {}) {
   const rememberEmail = (user: User, email: string | null) =>
     email && user.identity_email !== email ? users.update(user.id, { identity_email: email }) : user;
 
+  /**
+   * A guest becoming an account keeps whatever free stencils it has left. One started with none only
+   * because someone else signed out of this phone gets the new account's own free stencils.
+   */
+  const ownTrial = (guest: User): Partial<User> => (guest.trial_withheld ? { free_left: config.freeAiStencils, trial_withheld: 0 } : {});
+
   /** Existing account for this identity wins; otherwise the guest account on this phone is upgraded. */
   async function linkIdentity(identity: { apple_sub?: string; google_sub?: string }, installId: string | undefined, name: string | null): Promise<User> {
     const existing = identity.apple_sub ? users.byApple(identity.apple_sub) : users.byGoogle(identity.google_sub!);
@@ -181,7 +187,7 @@ export function createApp(deps: AppDeps = {}) {
       return existing;
     }
     const guest = installId ? users.byInstall(installId) : undefined;
-    if (guest && !guest.apple_sub && !guest.google_sub && !guest.email) return users.update(guest.id, { ...identity, artist_name: guest.artist_name ?? name });
+    if (guest && !guest.apple_sub && !guest.google_sub && !guest.email) return users.update(guest.id, { ...identity, ...ownTrial(guest), artist_name: guest.artist_name ?? name });
     return users.create({ ...identity, artist_name: name });
   }
 
