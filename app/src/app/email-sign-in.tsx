@@ -1,11 +1,11 @@
 import { router } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
 import { Button, ErrorText, Screen, T, TopBar } from '@/components/ui';
 import { ApiError } from '@/lib/api';
-import { resetPassword, sendResetCode, signInWithEmail, signUpWithEmail } from '@/lib/auth';
+import { resetPassword, sendResetCode, sendSignUpCode, signInWithEmail, signUpWithEmail } from '@/lib/auth';
 import { PASSWORD_MIN, passwordStrength } from '@/lib/password';
 import { emailFormError, type EmailMode as Mode, type FormError } from '@/lib/errors';
 import { useStore } from '@/lib/store';
@@ -13,9 +13,10 @@ import { colors, fonts } from '@/lib/theme';
 
 const TITLES: Record<Mode, { title: string; body: string; action: string }> = {
   signin: { title: 'Sign in with email', body: 'Welcome back. Your library and plan follow you to any phone.', action: 'Sign in' },
-  signup: { title: 'Create your account', body: 'Use any email. You’ll sign in with it on any phone.', action: 'Create account' },
+  signup: { title: 'Create your account', body: 'Use any email. You’ll sign in with it on any phone.', action: 'Continue' },
+  verify: { title: 'Confirm your email', body: '', action: 'Create account' },
   forgot: { title: 'Reset your password', body: 'We’ll email you a 6-digit code.', action: 'Send code' },
-  reset: { title: 'Enter your code', body: 'Check your email for the 6-digit code, then pick a new password.', action: 'Save new password' },
+  reset: { title: 'Enter your code', body: 'Check your email for the 6-digit code, then pick a new password. It may be in your junk folder.', action: 'Save new password' },
 };
 
 export default function EmailSignIn() {
@@ -28,6 +29,8 @@ export default function EmailSignIn() {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
+  /** When the last code went out, and whether it was a resend. */
+  const [sent, setSent] = useState({ at: 0, again: false });
   const [emailLeft, setEmailLeft] = useState(false);
   const setOnboarded = useStore((s) => s.setOnboarded);
 
@@ -45,6 +48,7 @@ export default function EmailSignIn() {
     setPassword('');
     setConfirm('');
     setShowPassword(false);
+    setCode('');
     setError(null);
   };
 
@@ -52,6 +56,12 @@ export default function EmailSignIn() {
   const edit = (set: (v: string) => void) => (v: string) => {
     set(v);
     setError(null);
+  };
+
+  const fail = (err: FormError) => {
+    // The code screen has no email or password box, so go back to the one that does.
+    if (mode === 'verify' && (err.at === 'email' || err.at === 'password')) setMode('signup');
+    setError(err);
   };
 
   const submit = async () => {
@@ -62,28 +72,57 @@ export default function EmailSignIn() {
         await signInWithEmail(email, password);
         done();
       } else if (mode === 'signup') {
-        await signUpWithEmail(email, password, name.trim() || null);
+        await sendSignUpCode(email, password);
+        // Not switchMode: the password is still needed to make the account.
+        setCode('');
+        setSent({ at: Date.now(), again: false });
+        setMode('verify');
+      } else if (mode === 'verify') {
+        await signUpWithEmail(email, password, name.trim() || null, code);
         done();
       } else if (mode === 'forgot') {
         await sendResetCode(email);
+        setSent({ at: Date.now(), again: false });
         switchMode('reset');
       } else {
         await resetPassword(email, code, password);
         done();
       }
     } catch (e) {
-      setError(emailFormError(mode, e instanceof ApiError ? e : null));
+      fail(emailFormError(mode, e instanceof ApiError ? e : null));
     } finally {
       setBusy(false);
     }
   };
 
+  const resend = async () => {
+    setBusy(true);
+    setError(null);
+    setSent((was) => ({ ...was, again: false }));
+    try {
+      await (mode === 'verify' ? sendSignUpCode(email, password) : sendResetCode(email));
+      setCode('');
+      setSent({ at: Date.now(), again: true });
+    } catch (e) {
+      fail(emailFormError(mode, e instanceof ApiError ? e : null));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Keeps what they typed, so a mistyped address is quick to fix. */
+  const backToSignUp = () => {
+    setMode('signup');
+    setError(null);
+  };
+
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const errorAt = (at: FormError['at']) => (error?.at === at ? error.message : undefined);
   const emailError = errorAt('email') ?? (emailLeft && email.trim() && !validEmail ? 'Enter a valid email address' : undefined);
-  const needsPassword = mode !== 'forgot';
+  const needsPassword = mode !== 'forgot' && mode !== 'verify';
+  const needsCode = mode === 'reset' || mode === 'verify';
   const newPassword = mode === 'signup' || mode === 'reset';
-  const ready = validEmail && (!needsPassword || password.length >= PASSWORD_MIN) && (!newPassword || confirm === password) && (mode !== 'reset' || code.trim().length === 6);
+  const ready = validEmail && (!needsPassword || password.length >= PASSWORD_MIN) && (!newPassword || confirm === password) && (!needsCode || code.length === 6);
   const t = TITLES[mode];
 
   return (
@@ -98,31 +137,43 @@ export default function EmailSignIn() {
           </>
         }
       >
-        <T.Body>{t.body}</T.Body>
+        <T.Body>{mode === 'verify' ? `We sent a 6-digit code to ${email.trim()}. It can take a minute, and may be in your junk folder.` : t.body}</T.Body>
 
         {mode === 'signup' ? (
           <Field label="Your name or studio (optional)" value={name} onChange={edit(setName)} textContentType="name" autoComplete="name" />
         ) : null}
-        <Field
-          label="Email"
-          value={email}
-          onChange={edit(setEmail)}
-          onFocus={() => setEmailLeft(false)}
-          onBlur={() => setEmailLeft(true)}
-          error={emailError}
-          keyboardType="email-address"
-          textContentType={mode === 'signup' ? 'username' : 'emailAddress'}
-          autoComplete="email"
-          editable={mode !== 'reset'}
-        >
-          {error?.offerSignIn ? (
-            <Pressable accessibilityRole="button" onPress={() => switchMode('signin')} hitSlop={8}>
-              <Text style={styles.link}>Sign in instead</Text>
-            </Pressable>
-          ) : null}
-        </Field>
-        {mode === 'reset' ? (
-          <Field label="6-digit code" value={code} onChange={edit((v) => setCode(v.replace(/\D/g, '').slice(0, 6)))} error={errorAt('code')} keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" />
+        {mode !== 'verify' ? (
+          <Field
+            label="Email"
+            value={email}
+            onChange={edit(setEmail)}
+            onFocus={() => setEmailLeft(false)}
+            onBlur={() => setEmailLeft(true)}
+            error={emailError}
+            keyboardType="email-address"
+            textContentType={mode === 'signup' ? 'username' : 'emailAddress'}
+            autoComplete="email"
+            editable={mode !== 'reset'}
+          >
+            {error?.offerSignIn ? (
+              <Pressable accessibilityRole="button" onPress={() => switchMode('signin')} hitSlop={8}>
+                <Text style={styles.link}>Sign in instead</Text>
+              </Pressable>
+            ) : null}
+          </Field>
+        ) : null}
+        {needsCode ? (
+          <Field
+            label="6-digit code"
+            value={code}
+            onChange={edit((v) => setCode(v.replace(/\D/g, '').slice(0, 6)))}
+            error={errorAt('code')}
+            keyboardType="number-pad"
+            textContentType="oneTimeCode"
+            autoComplete="one-time-code"
+          >
+            <Resend key={sent.at} sent={sent} busy={busy} onPress={resend} />
+          </Field>
         ) : null}
         {needsPassword ? (
           <Field
@@ -161,11 +212,40 @@ export default function EmailSignIn() {
           <Button variant="ghost" title="New to Tracery? Create an account" onPress={() => switchMode('signup')} />
         ) : mode === 'signup' ? (
           <Button variant="ghost" title="Already have an account? Sign in" onPress={() => switchMode('signin')} />
+        ) : mode === 'verify' ? (
+          <Button variant="ghost" title="Use a different email" disabled={busy} onPress={backToSignUp} />
         ) : (
           <Button variant="ghost" title="Back to sign in" onPress={() => switchMode('signin')} />
         )}
       </Screen>
     </KeyboardAvoidingView>
+  );
+}
+
+const RESEND_WAIT = 30;
+
+/**
+ * "Didn't get an email? Resend email", with a short wait after each send: emails take a moment, and the
+ * server only sends 3 codes to an address every 15 minutes. Give it a new `key` for each send.
+ */
+function Resend({ sent, busy, onPress }: { sent: { at: number; again: boolean }; busy: boolean; onPress: () => void }) {
+  const secondsLeft = () => Math.max(0, Math.ceil(RESEND_WAIT - (Date.now() - sent.at) / 1000));
+  const [left, setLeft] = useState(secondsLeft);
+  useEffect(() => {
+    const timer = setInterval(() => setLeft(secondsLeft()), 1000);
+    return () => clearInterval(timer);
+  });
+  const off = busy || left > 0;
+  return (
+    <View style={{ gap: 6, marginTop: 4 }}>
+      {sent.again ? <T.Small accessibilityLiveRegion="polite" style={{ color: colors.success }}>New email sent. Use the newest code.</T.Small> : null}
+      <View style={styles.resend}>
+        <Text style={[styles.link, { color: colors.muted }]}>Didn’t get an email?</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: off }} onPress={onPress} disabled={off} hitSlop={12}>
+          <Text style={[styles.link, off && { color: colors.faint }]}>{left > 0 ? `Resend in ${left}s` : 'Resend email'}</Text>
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -282,5 +362,6 @@ const styles = StyleSheet.create({
   eye: { position: 'absolute', right: 0, top: 0, width: 52, height: 52, alignItems: 'center', justifyContent: 'center' },
   strengthTrack: { flexDirection: 'row', gap: 5 },
   strengthSegment: { flex: 1, height: 5, borderRadius: 3, backgroundColor: colors.borderStrong },
+  resend: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 6 },
   link: { fontFamily: fonts.body, fontSize: 15, color: colors.accentText },
 });

@@ -85,6 +85,16 @@ ${paragraph(e.ignore, `padding-top:20px;font-size:14px;line-height:22px;color:${
   };
 }
 
+export const signupCodeEmail = (code: string) =>
+  codeEmail({
+    subject: 'Your Tracery sign-up code',
+    title: 'Confirm your email',
+    intro: 'Enter this code in the Tracery app.',
+    code,
+    expires: 'It works for 15 minutes.',
+    ignore: 'Not making a Tracery account? You can ignore this email. No account is made without the code.',
+  });
+
 export const resetCodeEmail = (code: string) =>
   codeEmail({
     subject: 'Your Tracery reset code',

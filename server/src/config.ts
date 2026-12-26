@@ -36,6 +36,11 @@ export const config = {
     from: env.MAIL_FROM ?? 'Tracery <hello@gettracery.com>',
     apiUrl: env.RESEND_API_URL ?? 'https://api.resend.com',
   },
+  /**
+   * Refuse email sign-ups that don't bring an emailed code. Off while app builds from before codes are still in
+   * use (they can't send one); turn on once everyone has a build that asks for the code.
+   */
+  requireSignupCode: bool(env.REQUIRE_SIGNUP_CODE),
   freeAiStencils: Number(env.FREE_AI_STENCILS ?? 3),
   /** Emails that joined the website waitlist (comma or newline separated). Each gets a one-off bonus of free AI stencils. */
   waitlistEmails: new Set((env.WAITLIST_EMAILS ?? '').split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean)),

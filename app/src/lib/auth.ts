@@ -129,8 +129,11 @@ export async function signInWithGoogle() {
 
 export const emailSignInAvailable = () => !isDemoMode;
 
-export async function signUpWithEmail(email: string, password: string, name: string | null) {
-  const { token, account } = await api.emailSignUp(email.trim(), password, name, await installId());
+/** Emails a 6-digit code. The account is only made once signUpWithEmail brings it back. */
+export const sendSignUpCode = (email: string, password: string) => api.emailSignUpCode(email.trim(), password).then(() => undefined);
+
+export async function signUpWithEmail(email: string, password: string, name: string | null, code: string) {
+  const { token, account } = await api.emailSignUp(email.trim(), password, name, await installId(), code.trim());
   apply(token, account, 'email');
 }
 
