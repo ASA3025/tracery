@@ -153,6 +153,14 @@ export const users = {
   byApple: (sub: string) => getDb().prepare('SELECT * FROM users WHERE apple_sub = ?').get(sub) as User | undefined,
   byGoogle: (sub: string) => getDb().prepare('SELECT * FROM users WHERE google_sub = ?').get(sub) as User | undefined,
   byEmail: (email: string) => getDb().prepare('SELECT * FROM users WHERE email = ?').get(email) as User | undefined,
+  /**
+   * The Apple/Google account whose verified address this is, if it has no email sign-in of its own. Someone
+   * with both an Apple and a Google account gets the paid one, then the newest.
+   */
+  byIdentityEmail: (email: string) =>
+    getDb()
+      .prepare("SELECT * FROM users WHERE identity_email = ? AND email IS NULL ORDER BY plan IS NULL, created_at DESC, id DESC LIMIT 1")
+      .get(email) as User | undefined,
   create(fields: Partial<User>): User {
     const id = newId('usr');
     getDb()

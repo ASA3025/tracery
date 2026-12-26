@@ -104,3 +104,33 @@ export const resetCodeEmail = (code: string) =>
     expires: 'It works for 15 minutes.',
     ignore: 'Didn’t ask for this? You can ignore this email. Your password stays the same.',
   });
+
+/** For an account made with Apple or Google, which has no password to reset yet. */
+export const setPasswordCodeEmail = (code: string, provider: 'Apple' | 'Google') =>
+  codeEmail({
+    subject: 'Your Tracery password code',
+    title: 'Set a password',
+    intro: `Your Tracery account signs in with ${provider}, so it has no password yet. Enter this code in the app to set one, or just tap Continue with ${provider}.`,
+    code,
+    expires: 'It works for 15 minutes.',
+    ignore: 'Didn’t ask for this? You can ignore this email. Nothing changes without the code.',
+  });
+
+/** Someone asked for a reset code, but no account uses this address. */
+export function noAccountEmail(): Email {
+  const title = 'No account with this email';
+  const intro = 'You asked to reset a Tracery password, but we couldn’t find an account that uses this email address.';
+  const next = 'You may have signed up with Apple, Google or a different email. Try those in the app, or create a new account.';
+  const ignore = 'Didn’t ask for this? You can ignore this email.';
+  return {
+    subject: 'Your Tracery password request',
+    text: `${title}\n\n${intro}\n\n${next}\n\n${ignore}\n\nTracery: ${TAGLINE}\n${SITE}`,
+    html: layout({
+      title,
+      preview: intro,
+      content: `${paragraph(intro)}
+${paragraph(next, 'padding-top:16px;')}
+${paragraph(ignore, `padding-top:20px;font-size:14px;line-height:22px;color:${muted};`)}`,
+    }),
+  };
+}
