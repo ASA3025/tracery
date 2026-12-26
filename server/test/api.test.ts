@@ -217,6 +217,36 @@ test('password reset by emailed code', async () => {
   assert.equal((await postJson('/v1/auth/email/login', { email: 'r@example.com', password: 'second-password' })).status, 200);
 });
 
+test('changing the password needs the current one', async () => {
+  const email = 'change@example.com';
+  const up = (await (await postJson('/v1/auth/email/signup', { email, password: 'first-password' })).json()) as any;
+  assert.equal(up.account.hasPassword, true);
+  assert.equal((await postJson('/v1/me/password', { current: 'first-password', password: 'second-password' })).status, 401, 'no session');
+  await postJson('/v1/auth/email/forgot', { email });
+  const code = /(\d{6})/.exec(sent[0]!.text)![1]!;
+  const change = (current: string, password: string) => post('/v1/me/password', up.token, { current, password });
+  assert.equal((await change('wrong-password', 'second-password')).status, 403);
+  assert.equal((await change('first-password', 'short')).status, 400);
+  assert.equal((await postJson('/v1/auth/email/login', { email, password: 'first-password' })).status, 200, 'nothing changed yet');
+  assert.equal((await change('first-password', 'second-password')).status, 200);
+  assert.equal((await postJson('/v1/auth/email/login', { email, password: 'first-password' })).status, 401);
+  assert.equal((await postJson('/v1/auth/email/login', { email, password: 'second-password' })).status, 200);
+  assert.equal((await postJson('/v1/auth/email/reset', { email, code, password: 'third-password' })).status, 401, 'an older reset code no longer works');
+  for (let i = 0; i < 10; i++) await change('wrong-password', 'third-password');
+  assert.equal((await change('second-password', 'third-password')).status, 429);
+});
+
+test('Apple and Google accounts show their email and have no password to change', async () => {
+  const g = await guest('install-google-1');
+  assert.equal(g.account.hasPassword, false);
+  assert.equal(g.account.email, null);
+  getDb().prepare('UPDATE users SET google_sub = ?, identity_email = ? WHERE id = ?').run('google-1', 'artist@example.com', g.account.userId);
+  const { account } = (await (await app.request('/v1/me', { headers: { Authorization: `Bearer ${g.token}` } })).json()) as any;
+  assert.equal(account.email, 'artist@example.com');
+  assert.equal(account.hasPassword, false);
+  assert.equal((await post('/v1/me/password', g.token, { current: '', password: 'second-password' })).status, 409);
+});
+
 test('sign-up by emailed code: no account until the right code comes back, once', async () => {
   const me = { email: 'New@Example.com', password: 'first-password', installId: 'install-code-1' };
   const g = await guest('install-code-1');

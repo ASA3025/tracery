@@ -282,6 +282,26 @@ export function createApp(deps: AppDeps = {}) {
     return c.json({ account: publicAccount(user) });
   });
 
+  /** Changing a password from Settings. Needs the current one, so a borrowed phone isn't enough. */
+  app.post('/v1/me/password', async (c) => {
+    const user = c.get('user');
+    if (!user.email || !user.password_hash) return c.json({ error: 'This account has no password. You sign in with Apple or Google.', code: 'no_password' }, 409);
+    const body = await c.req.json<{ current?: string; password?: string }>();
+    // Shares the sign-in limit, so this is no second way to guess.
+    if (tooManyTries(user.email)) return c.json({ error: 'Too many tries. Wait 15 minutes, or reset your password.' }, 429);
+    const problem = passwordProblem(body.password);
+    if (problem) return c.json({ error: problem }, 400);
+    if (!(await checkSecret(String(body.current ?? ''), user.password_hash))) {
+      failed(user.email);
+      // Not 401: the session is fine.
+      return c.json({ error: 'That isn’t your current password', code: 'wrong_password' }, 403);
+    }
+    // A reset code asked for earlier stops working too.
+    const updated = users.update(user.id, { password_hash: await hashSecret(body.password!), reset_code_hash: null, reset_expires: null });
+    failures.delete(user.email);
+    return c.json({ account: publicAccount(updated) });
+  });
+
   app.delete('/v1/me', async (c) => {
     const user = c.get('user');
     await storage.deleteUser(user.id);
