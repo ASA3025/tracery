@@ -11,7 +11,7 @@ import { makeStencilImage, normalisePhoto } from './engine/index.js';
 import type { Detail, LineWeight, StencilStyle } from './engine/types.js';
 import { watermark } from './engine/watermark.js';
 import { PLANS, TOP_UP, type PlanId } from './plans.js';
-import { resetCodeEmail, signupCodeEmail } from './emails.js';
+import { noAccountEmail, resetCodeEmail, setPasswordCodeEmail, signupCodeEmail } from './emails.js';
 import { mailConfigured, sendMail, type Mailer } from './mail.js';
 import { handleRevenueCatEvent, syncFromRevenueCat } from './revenuecat.js';
 import { storage, validLibraryId, validLibraryName } from './storage.js';
@@ -98,7 +98,7 @@ export function createApp(deps: AppDeps = {}) {
     codesSent.set(email, [...list, now]);
     return false;
   };
-  /** At most 20 sign-up codes an hour from one connection: they go to any address, so a script could use up our daily emails. */
+  /** At most 20 emails an hour from one connection: they go to any address, so a script could use up our daily emails. */
   const codesByIp = new Map<string, number[]>();
   const tooManyFromIp = (ip: string | undefined) => {
     if (!ip) return false;
@@ -182,23 +182,27 @@ export function createApp(deps: AppDeps = {}) {
     return session(c, user);
   });
 
+  /** Whose password a code sent to this address sets. An Apple/Google account gains email sign-in as well. */
+  const resettable = (email: string) => users.byEmail(email) ?? users.byIdentityEmail(email);
+
   app.post('/v1/auth/email/forgot', async (c) => {
     const email = normaliseEmail((await c.req.json<{ email?: string }>()).email ?? '');
     if (!validEmail(email)) return c.json({ error: 'Enter a valid email address' }, 400);
     if (!mailReady()) return c.json({ error: 'Password reset by email is not switched on yet. Email hello@gettracery.com and we will sort it.' }, 503);
     // Counted for every address, with or without an account, so the limit gives nothing away either.
     if (tooManyCodes(email)) return c.json({ error: TOO_MANY_CODES }, 429);
-    const user = users.byEmail(email);
-    // Same answer whether or not the account exists, so this can't be used to find out who has one.
-    if (user) {
-      const code = newCode();
-      users.update(user.id, { reset_code_hash: await hashSecret(code), reset_expires: new Date(Date.now() + 15 * 60_000).toISOString() });
-      try {
-        await mail(email, resetCodeEmail(code));
-      } catch (e) {
-        log('mail failed', { err: String(e) });
-        return c.json({ error: 'We could not send the email. Please try again in a minute.' }, 502);
-      }
+    if (tooManyFromIp(c.req.header('x-real-ip'))) return c.json({ error: 'Too many emails asked for from here. Please try again in an hour.' }, 429);
+    // The app gets the same answer whether or not the account exists, so this can't be used to find out who
+    // has one. The email itself says, so nobody waits for a code that never comes.
+    const user = resettable(email);
+    const code = newCode();
+    const hash = await hashSecret(code);
+    if (user) users.update(user.id, { reset_code_hash: hash, reset_expires: new Date(Date.now() + 15 * 60_000).toISOString() });
+    try {
+      await mail(email, !user ? noAccountEmail() : user.email ? resetCodeEmail(code) : setPasswordCodeEmail(code, user.google_sub ? 'Google' : 'Apple'));
+    } catch (e) {
+      log('mail failed', { err: String(e) });
+      return c.json({ error: 'We could not send the email. Please try again in a minute.' }, 502);
     }
     return c.json({ ok: true });
   });
@@ -209,13 +213,13 @@ export function createApp(deps: AppDeps = {}) {
     if (tooManyTries(email)) return c.json({ error: 'Too many tries. Wait 15 minutes and ask for a new code.' }, 429);
     const problem = passwordProblem(body.password);
     if (problem) return c.json({ error: problem }, 400);
-    const user = users.byEmail(email);
+    const user = resettable(email);
     const live = user?.reset_expires && new Date(user.reset_expires).getTime() > Date.now();
     if (!user || !live || !(await checkSecret(String(body.code ?? '').trim(), user.reset_code_hash))) {
       failed(email);
       return c.json({ error: 'That code is wrong or has expired' }, 401);
     }
-    const updated = users.update(user.id, { password_hash: await hashSecret(body.password!), reset_code_hash: null, reset_expires: null });
+    const updated = users.update(user.id, { email, password_hash: await hashSecret(body.password!), reset_code_hash: null, reset_expires: null });
     failures.delete(email);
     return session(c, updated);
   });
