@@ -70,6 +70,8 @@ export const api = {
   me: () => request<{ account: Partial<Account>; token?: string }>('/v1/me'),
   updateProfile: (p: { artistName?: string; studio?: string }) =>
     request<{ account: Partial<Account> }>('/v1/me', { method: 'PATCH', body: JSON.stringify(p) }),
+  changePassword: (current: string, password: string) =>
+    request<{ account: Partial<Account> }>('/v1/me/password', { method: 'POST', body: JSON.stringify({ current, password }) }),
   deleteAccount: () => request<{ ok: true }>('/v1/me', { method: 'DELETE' }),
   analyze: (photoUri: string) => {
     const form = new FormData();

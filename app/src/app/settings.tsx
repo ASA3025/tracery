@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { ActionSheetIOS, Alert, Linking, Platform, View } from 'react-native';
 
-import { Button, Group, Row, Screen, Segmented, Toggle, TopBar, useScreenError } from '@/components/ui';
+import { Button, Group, Row, Screen, Segmented, T, Toggle, TopBar, useScreenError } from '@/components/ui';
 import { api } from '@/lib/api';
 import { config, isDemoMode } from '@/lib/config';
 import { errorText } from '@/lib/errors';
@@ -92,6 +92,8 @@ export default function Settings() {
   return (
     <Screen scroll error={error}>
       <TopBar title="Settings" />
+      <AccountGroup />
+
       <Group title="Stencil defaults">
         <Row label="Default style" value={settings.defaultStyle === 'outline' ? 'Outline' : 'Shaded'} onPress={() => pick('Default style', ['Outline', 'Shaded'] as const, (v) => update({ defaultStyle: v.toLowerCase() as StencilStyle }))} />
         <Row label="Line weight" value={settings.defaultWeight} onPress={() => pick<LineWeight>('Line weight', ['Fine', 'Medium', 'Bold'], (v) => update({ defaultWeight: v }))} />
@@ -113,5 +115,30 @@ export default function Settings() {
       <Button variant="secondary" title="Sign out" loading={leaving} onPress={() => void signOutPressed()} />
       <Button variant="danger" title="Delete account" onPress={deleteAccount} />
     </Screen>
+  );
+}
+
+/** Who is signed in, and their password if they have one (most Apple and Google accounts don't). */
+function AccountGroup() {
+  const { signedInWith: via, email, hasPassword = via === 'email' } = useStore((s) => s.account);
+  if (!via || via === 'guest') {
+    return (
+      <Group title="Account">
+        <Row label="Not signed in" />
+        <Row label="Sign in or create an account" onPress={() => router.push('/sign-in')} />
+      </Group>
+    );
+  }
+  const provider = via === 'apple' ? 'Apple' : via === 'google' ? 'Google' : null;
+  return (
+    <View style={{ gap: 8 }}>
+      <Group title="Account">
+        {email ? <Row label="Email" value={email} /> : null}
+        {provider ? <Row label="Signed in with" value={provider} /> : null}
+        {hasPassword ? <Row label="Password" right={<T.Body accessibilityLabel="Hidden">••••••••</T.Body>} /> : null}
+        {hasPassword ? <Row label="Change password" onPress={() => router.push('/change-password')} /> : null}
+      </Group>
+      {provider && !hasPassword ? <T.Small>{provider} signs you in, so there’s no Tracery password to remember or change.</T.Small> : null}
+    </View>
   );
 }

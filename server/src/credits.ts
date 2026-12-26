@@ -66,7 +66,10 @@ const testerAccount = (u: User) => ({
 const realAccount = (u: User) => ({
   userId: u.id,
   artistName: u.artist_name,
-  email: u.email ?? null,
+  /** The address they sign in with: their own, or the one Apple/Google gave us. */
+  email: u.email ?? u.identity_email ?? null,
+  /** False for guests, and for Apple/Google accounts that never set one. */
+  hasPassword: u.password_hash !== null,
   studio: u.studio,
   plan: u.plan,
   creditsLeft: u.plan ? u.credits_left + u.topup_left : 0,

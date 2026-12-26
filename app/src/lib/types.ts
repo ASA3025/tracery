@@ -62,6 +62,10 @@ export type Account = {
   token: string | null;
   artistName: string | null;
   studio: string | null;
+  /** The address they sign in with. Missing until the server has been asked. */
+  email?: string | null;
+  /** False for guests, and for Apple/Google accounts that never set one. */
+  hasPassword?: boolean;
   signedInWith: 'apple' | 'google' | 'email' | 'guest' | null;
   plan: PlanId | null;
   creditsLeft: number;

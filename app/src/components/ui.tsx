@@ -233,7 +233,7 @@ export function Row({ label, value, onPress, right, danger }: { label: string; v
   const content = (
     <>
       <Text style={[s.rowLabel, danger && { color: colors.danger }]}>{label}</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <View style={s.rowEnd}>
         {value ? <Text style={s.rowValue}>{value}</Text> : null}
         {right}
         {onPress && !right ? <Icon name="chevron" size={16} color={colors.faint} /> : null}
@@ -284,7 +284,9 @@ export const s = StyleSheet.create({
   meterTrack: { height: 8, borderRadius: 4, backgroundColor: colors.borderStrong, overflow: 'hidden' },
   meterFill: { height: 8, borderRadius: 4, backgroundColor: colors.accent },
   group: { borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
-  row: { minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  row: { minHeight: 52, paddingHorizontal: 16, paddingVertical: 8, gap: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   rowLabel: { fontFamily: fonts.medium, fontSize: 15, color: colors.bone },
-  rowValue: { fontFamily: fonts.body, fontSize: 15, color: colors.subtle },
+  // Long values (an email address) wrap instead of running off the card.
+  rowEnd: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
+  rowValue: { fontFamily: fonts.body, fontSize: 15, color: colors.subtle, flexShrink: 1, minWidth: 0, textAlign: 'right' },
 });
