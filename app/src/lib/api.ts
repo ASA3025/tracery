@@ -2,6 +2,8 @@
 import { File } from 'expo-file-system';
 
 import { config } from './config';
+import type { JobStage } from './connection';
+import type { JobStatus } from './jobs';
 import type { Account, Collection, LineWeight, PhotoAnalysis, StencilResult, StencilStyle, Detail } from './types';
 
 export class ApiError extends Error {
@@ -10,18 +12,25 @@ export class ApiError extends Error {
   }
 }
 
+/** Sending a photo on weak mobile data can take minutes; giving up early only means starting the upload again. */
+const STENCIL_TIMEOUT_MS = 5 * 60_000;
+
 let authToken: string | null = null;
 export const setAuthToken = (t: string | null) => {
   authToken = t;
 };
 export const getAuthToken = () => authToken;
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 90_000): Promise<T> {
   const headers = new Headers(init.headers);
   if (authToken) headers.set('Authorization', `Bearer ${authToken}`);
   if (init.body && typeof init.body === 'string') headers.set('Content-Type', 'application/json');
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 90_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const outer = init.signal;
+  const abort = () => controller.abort();
+  if (outer?.aborted) abort();
+  outer?.addEventListener('abort', abort);
   try {
     const res = await fetch(`${config.apiUrl}${path}`, { ...init, headers, signal: controller.signal });
     const body = await res.json().catch(() => ({}));
@@ -29,6 +38,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     return body as T;
   } finally {
     clearTimeout(timer);
+    outer?.removeEventListener('abort', abort);
   }
 }
 
@@ -79,7 +89,7 @@ export const api = {
     return request<PhotoAnalysis>('/v1/analyze', { method: 'POST', body: form });
   },
   /** `requestId` lets the server finish the job if the connection drops, and send it again without charging twice. */
-  createStencil: (photoUri: string, opts: { style: StencilStyle; weight: LineWeight; portrait: boolean; detail?: Detail }, requestId?: string) => {
+  createStencil: (photoUri: string, opts: { style: StencilStyle; weight: LineWeight; portrait: boolean; detail?: Detail }, requestId?: string, signal?: AbortSignal) => {
     const form = new FormData();
     if (requestId) form.append('requestId', requestId);
     form.append('image', photoPart(photoUri));
@@ -87,10 +97,39 @@ export const api = {
     form.append('weight', opts.weight);
     form.append('portrait', String(opts.portrait));
     form.append('detail', opts.detail ?? 'detailed');
-    return request<StencilResult>('/v1/stencils', { method: 'POST', body: form });
+    return request<StencilResult>('/v1/stencils', { method: 'POST', body: form, signal }, STENCIL_TIMEOUT_MS);
   },
-  /** Stops a stencil being made. `cancelled: false` means it was already finished (and charged). */
-  cancelStencil: (requestId: string) => request<{ cancelled: boolean }>(`/v1/stencils/jobs/${requestId}`, { method: 'DELETE' }),
+  /** Asks for a stencil started earlier with this request id, without sending the photo again. */
+  stencilJob: async (requestId: string): Promise<JobStatus<StencilResult>> => {
+    try {
+      const r = await request<StencilResult | { pending: true }>(`/v1/stencils/jobs/${requestId}`, {}, STENCIL_TIMEOUT_MS);
+      return 'pending' in r ? { state: 'pending' } : { state: 'done', result: r };
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return { state: 'unknown' };
+      throw e;
+    }
+  },
+  /**
+   * How far a stencil has got, from the status line alone: a finished one is several MB, which must not be
+   * downloaded a second time over a slow connection. Fails when there's no answer within 8 seconds.
+   */
+  stencilStage: async (requestId: string): Promise<JobStage> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(`${config.apiUrl}/v1/stencils/jobs/${requestId}`, {
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+        signal: controller.signal,
+      });
+      // The server hears of a job once the whole photo has arrived.
+      return res.status === 404 ? 'sending' : res.status === 200 ? 'ready' : 'drawing';
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
+  },
+  /** Stops a stencil being made. It costs nothing, even if it had just finished. `cancelled: false`: it's kept (and charged). */
+  cancelStencil: (requestId: string) => request<{ cancelled: boolean; account?: Partial<Account> }>(`/v1/stencils/jobs/${requestId}`, { method: 'DELETE' }),
   /** Clean file for a stencil made during the free trial, once the user is subscribed. */
   unlock: (id: string) => request<{ cleanPng: string }>(`/v1/stencils/${id}/unlock`, { method: 'POST' }),
   // ---------- library backup ----------

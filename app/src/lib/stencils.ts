@@ -12,6 +12,7 @@ import { refreshSession } from './auth';
 import { config, isDemoMode } from './config';
 import { loadImage, traceImage, watermark } from './engine/onDevice';
 import { copyInto, writeBase64 } from './files';
+import { sendOrCollect, waitForJob } from './jobs';
 import { isSubscribed, useStore } from './store';
 import type { Category, LineWeight, PendingJob, PhotoAnalysis, Stencil, StencilResult, StencilStyle, Detail } from './types';
 
@@ -111,33 +112,78 @@ const whenActive = () =>
         });
       });
 
+/** Calls back each time the app comes back from the background. */
+const onReturn = (cb: () => void) => {
+  let away = AppState.currentState === 'background';
+  const sub = AppState.addEventListener('change', (st) => {
+    if (st === 'background') away = true;
+    else if (st === 'active' && away) {
+      away = false;
+      cb();
+    }
+  });
+  return () => sub.remove();
+};
+
+/** The server answered: out of credits, AI failed (not charged), etc. Trying again won't change it. */
+const isFinal = (e: unknown) =>
+  e instanceof ApiError && (e.code === 'ai_failed' || (e.status !== 502 && e.status !== 503 && e.status !== 504));
+
+/** Stops a job's upload, by request id (the artist pressed Cancel). */
+const stopSending = new Map<string, () => void>();
+const isCancelled = (job: PendingJob) =>
+  useStore.getState().pendingJobs.some((j) => j.requestId === job.requestId && j.cancelled === true);
+class Cancelled extends Error {}
+
 /** Thrown when the stencil is still being made but the phone couldn't collect it yet. */
 export class StillWorking extends Error {}
 
-function runJob(job: PendingJob): Promise<Stencil> {
+/** `started`: the photo was sent on an earlier visit, so ask for the stencil before sending it again. */
+function runJob(job: PendingJob, started = false): Promise<Stencil> {
   const running = inflight.get(job.requestId);
   if (running) return running;
   const p = (async () => {
     let lastError: unknown = null;
+    const check = () => withSession(() => api.stencilJob(job.requestId));
+    let returned = false;
     for (let attempt = 0; attempt < RETRIES; attempt++) {
       if (attempt) {
+        // Leaving the app is what broke the connection: once it's back there's nothing to wait for.
+        if (isCancelled(job)) throw new Cancelled();
+        const away = returned || AppState.currentState !== 'active';
         await whenActive();
-        await sleep(Math.min(8000, 1500 * attempt));
+        if (!away) await sleep(Math.min(8000, 1500 * attempt));
       }
+      returned = false;
+      const unsubscribe = onReturn(() => { returned = true; });
       try {
-        const result = await withSession(() => api.createStencil(job.opts.photoUri, job.opts, job.requestId));
+        const result =
+          (started || attempt ? await waitForJob(check, { isFinal, stopped: () => isCancelled(job) }) : null) ??
+          (await sendOrCollect({
+            send: (signal) => {
+              const sending = new AbortController();
+              signal.addEventListener('abort', () => sending.abort());
+              stopSending.set(job.requestId, () => sending.abort());
+              if (isCancelled(job)) sending.abort();
+              return withSession(() => api.createStencil(job.opts.photoUri, job.opts, job.requestId, sending.signal));
+            },
+            check,
+            onReturn,
+            isFinal,
+          }));
+        if (isCancelled(job)) throw new Cancelled();
         return await finishStencil(job, result);
       } catch (e) {
-        // The server answered: out of credits, AI failed (not charged), etc. Final.
-        if (e instanceof ApiError && e.status !== 502 && e.status !== 503 && e.status !== 504) {
-          dropJob(job);
-          throw e;
-        }
-        if (e instanceof ApiError && e.code === 'ai_failed') {
+        // Cancelling (and dropping the job) is confirmCancel's business from here.
+        if (e instanceof Cancelled || isCancelled(job)) throw new Cancelled();
+        if (isFinal(e)) {
           dropJob(job);
           throw e;
         }
         lastError = e;
+      } finally {
+        unsubscribe();
+        stopSending.delete(job.requestId);
       }
     }
     if (Date.now() - job.startedAt > JOB_MAX_AGE) dropJob(job);
@@ -212,15 +258,45 @@ export async function makeStencil(opts: MakeOptions, requestId = newRequestId())
 }
 
 /**
- * The artist pressed Cancel: the server throws the stencil away and doesn't charge. If it was already
- * finished, or the server can't be reached, the job is left alone and the stencil lands in the Library
- * (it has been paid for, so it shouldn't vanish).
+ * The artist pressed Cancel. The upload stops at once and the server is told to throw the stencil away,
+ * which costs nothing. With no connection the cancel is remembered and sent once there is one.
  */
 export async function cancelStencil(requestId: string) {
   if (isDemoMode) return;
-  const { cancelled } = await withSession(() => api.cancelStencil(requestId));
-  const job = useStore.getState().pendingJobs.find((j) => j.requestId === requestId);
-  if (cancelled && job) dropJob(job);
+  const { pendingJobs, addPendingJob } = useStore.getState();
+  const job = pendingJobs.find((j) => j.requestId === requestId);
+  if (!job) return; // It has just arrived: it's in the Library.
+  const flagged = { ...job, cancelled: true };
+  addPendingJob(flagged);
+  stopSending.get(requestId)?.();
+  await confirmCancel(flagged);
+}
+
+const confirming = new Set<string>();
+async function confirmCancel(job: PendingJob) {
+  if (confirming.has(job.requestId)) return;
+  confirming.add(job.requestId);
+  try {
+    for (let attempt = 0; attempt < RETRIES; attempt++) {
+      if (attempt) await sleep(Math.min(8000, 1500 * attempt));
+      await whenActive();
+      try {
+        const { cancelled, account } = await withSession(() => api.cancelStencil(job.requestId));
+        if (account) useStore.getState().updateAccount(account);
+        if (cancelled) return dropJob(job);
+        // The server kept it, and it has been paid for, so it shouldn't vanish: put it in the Library.
+        const kept = { ...job, cancelled: false };
+        useStore.getState().addPendingJob(kept);
+        await inflight.get(job.requestId)?.catch(() => undefined);
+        await runJob(kept, true).catch(() => undefined);
+        return;
+      } catch {
+        // No connection yet. If it never gets through now, it's tried again when the app next opens.
+      }
+    }
+  } finally {
+    confirming.delete(job.requestId);
+  }
 }
 
 /** A copy of the photo that survives the app being closed (the picker's copy lives in the cache). */
@@ -241,7 +317,8 @@ export function resumePendingJobs() {
       dropJob(job);
       continue;
     }
-    if (!inflight.has(job.requestId)) runJob(job).catch(() => {});
+    if (job.cancelled) void confirmCancel(job);
+    else if (!inflight.has(job.requestId)) runJob(job, true).catch(() => {});
   }
 }
 

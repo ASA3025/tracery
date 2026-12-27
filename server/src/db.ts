@@ -273,6 +273,7 @@ export const stencils = {
   },
   /** Hands a stencil to another account (a guest signing in to an account they already have). */
   setUser: (id: string, userId: string) => getDb().prepare('UPDATE stencils SET user_id = ? WHERE id = ?').run(userId, id),
+  remove: (id: string) => getDb().prepare('DELETE FROM stencils WHERE id = ?').run(id),
   forUser: (userId: string) => getDb().prepare('SELECT id FROM stencils WHERE user_id = ?').all(userId) as { id: string }[],
 };
 
