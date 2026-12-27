@@ -167,10 +167,11 @@ type Size = { w: number; h: number };
 /**
  * A photo that fills a box ("cover", centred) when the box changes size: how much bigger the photo
  * is drawn (`k`), and where a point that sat on the old one lands on the new one.
+ * With `toFit` "contain", the new box shows the whole photo instead of filling itself.
  */
-export function coverChange(photo: Size, from: Size, to: Size) {
-  const fit = (box: Size) => Math.max(box.w / photo.w, box.h / photo.h);
-  const k = fit(to) / fit(from);
+export function coverChange(photo: Size, from: Size, to: Size, toFit: 'cover' | 'contain' = 'cover') {
+  const ratios = (box: Size) => [box.w / photo.w, box.h / photo.h];
+  const k = (toFit === 'cover' ? Math.max(...ratios(to)) : Math.min(...ratios(to))) / Math.max(...ratios(from));
   const move = (p: Pt): Pt => ({ x: to.w / 2 + (p.x - from.w / 2) * k, y: to.h / 2 + (p.y - from.h / 2) * k });
   return { k, move };
 }

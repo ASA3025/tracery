@@ -175,3 +175,16 @@ test('skin preview: a stencil placed on the photo stays on the same skin when th
   const back = coverChange(photo, short, tall);
   assert.ok(Math.abs(back.k * there.k - 1) < 1e-9);
 });
+
+test('the clean preview shows the whole photo with the design on the same bit of skin', () => {
+  const photo = { w: 4000, h: 3000 };
+  const box = { w: 360, h: 420 }; // filled: the photo's sides are cropped
+  const view = { w: 390, h: 700 };
+  const { k, move } = coverChange(photo, box, view, 'contain');
+  // The photo's own corner lands on the letterboxed photo's corner.
+  const cover = 420 / 3000, contain = 390 / 4000;
+  const corner = move({ x: 180 - 2000 * cover, y: 210 - 1500 * cover });
+  assert.ok(Math.abs(corner.x) < 1e-9);
+  assert.ok(Math.abs(corner.y - (350 - 1500 * contain)) < 1e-9);
+  assert.ok(Math.abs(k - contain / cover) < 1e-9);
+});
