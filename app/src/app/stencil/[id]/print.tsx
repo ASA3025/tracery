@@ -29,9 +29,11 @@ export default function PrintScreen() {
   const updateStencil = useStore((st) => st.updateStencil);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useScreenError();
-  // Thermal printers and tablets don't need flipping; inkjet stencil ink does.
+  // Inkjet stencil ink needs flipping. Thermal printers differ, so they start unflipped and the artist can switch it.
   const mirrorFor = (p: Printer) => p === 'inkjet' && settings.mirror;
-  const [mirror, setMirror] = useState(mirrorFor(settings.printer));
+  // What they set the switch to. Until they touch it, prints follow the printer and saved pictures aren't flipped.
+  const [mirrorChoice, setMirror] = useState<boolean | null>(null);
+  const mirror = mirrorChoice ?? mirrorFor(settings.printer);
   const [format, setFormat] = useState<ExportFormat>('pdf');
   const [fourK, setFourK] = useState(false);
   // While − or + is held: shown straight away, saved (and backed up) once on release.
@@ -78,10 +80,10 @@ export default function PrintScreen() {
       error={error}
       footer={
         <>
-          <Button title={sheets > 1 ? `Print ${sheets} sheets at 100%` : 'Print at 100%'} loading={busy === 'print'} onPress={() => run('print', () => printStencil(s, opts))} />
+          <Button title={`${sheets > 1 ? `Print ${sheets} sheets at 100%` : 'Print at 100%'}${mirror ? ' · ⇋ Flipped' : ''}`} loading={busy === 'print'} onPress={() => run('print', () => printStencil(s, opts))} />
           <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
             <Segmented<ExportFormat> options={['pdf', 'png', 'jpg']} labels={{ pdf: 'PDF', png: 'PNG', jpg: 'JPG' }} value={format} onChange={setFormat} style={{ flex: 1 }} />
-            <Button variant="secondary" title="Save" loading={busy === 'save'} onPress={() => run('save', () => exportStencil(s, format, opts))} style={{ paddingHorizontal: 22 }} />
+            <Button variant="secondary" title="Save" loading={busy === 'save'} onPress={() => run('save', () => exportStencil(s, format, format === 'pdf' ? opts : { ...opts, mirror: mirrorChoice ?? false }))} style={{ paddingHorizontal: 22 }} />
           </View>
         </>
       }
@@ -123,9 +125,14 @@ export default function PrintScreen() {
           style={[styles.mirrorTag, mirror && styles.mirrorTagOn]}
         >
           <Text style={[styles.mirrorText, mirror && styles.mirrorTextOn]}>
-            {mirror ? '⇋ Mirrored, so it reads right on skin · Tap to undo' : 'Not mirrored · Tap to mirror'}
+            {mirror ? '⇋ Flipped for printing · Tap to undo' : 'Not flipped · Tap to mirror'}
           </Text>
         </Pressable>
+        {mirror ? (
+          <T.Small style={{ textAlign: 'center' }}>
+            {mirrorChoice ? 'Prints and saved files come out back to front.' : 'Prints and PDFs come out back to front, so they read right on skin. Saved PNG and JPG pictures aren’t flipped.'}
+          </T.Small>
+        ) : null}
         {printer === 'thermal' ? <T.Small style={{ textAlign: 'center' }}>Black here because thermal printers use heat, not ink. It comes out purple on stencil paper.</T.Small> : null}
       </View>
 
@@ -153,7 +160,7 @@ export default function PrintScreen() {
         <T.Label>Printer</T.Label>
         <Segmented<Printer> options={['thermal', 'inkjet', 'tablet']} labels={{ thermal: 'Thermal', inkjet: 'Inkjet', tablet: 'Tablet' }} value={printer} onChange={(p) => {
             updateSettings({ printer: p });
-            setMirror(mirrorFor(p));
+            setMirror(null);
           }} />
         <T.Small>{PRINTERS[printer].note}</T.Small>
         <T.Label>Line colour</T.Label>
@@ -183,7 +190,7 @@ export default function PrintScreen() {
         <View style={styles.rowBetween}>
           <View style={{ flex: 1 }}>
             <T.Label>Mirror for transfer</T.Label>
-            <T.Small>Flips the print so words and faces read the right way once it&apos;s on skin. Thermal printers already flip it, so it starts off for them and on for inkjet.</T.Small>
+            <T.Small>Flips the print so words and faces read the right way once it&apos;s on skin. It starts on for inkjet only. Thermal printers differ, so do a small test print first.</T.Small>
           </View>
           <Toggle label="Mirror for transfer" value={mirror} onChange={setMirror} />
         </View>
@@ -210,9 +217,9 @@ const styles = StyleSheet.create({
   sheet: { backgroundColor: colors.white, borderRadius: 3, overflow: 'hidden' },
   sheetLabel: { position: 'absolute', right: 4, bottom: 3, fontFamily: fonts.semibold, fontSize: 9, color: colors.faint },
   mirrorTag: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: colors.borderStrong },
-  mirrorTagOn: { borderColor: colors.accentSoft, backgroundColor: colors.surfaceAlt },
+  mirrorTagOn: { borderColor: colors.accent, backgroundColor: colors.accent },
   mirrorText: { fontFamily: fonts.medium, fontSize: 12, color: colors.boneDim },
-  mirrorTextOn: { color: colors.accentSoft },
+  mirrorTextOn: { color: colors.accentInk, fontFamily: fonts.semibold },
   sizeTag: { fontFamily: fonts.semibold, fontSize: 13, color: colors.accentSoft },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   inks: { flexDirection: 'row', gap: 8 },
