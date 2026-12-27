@@ -19,6 +19,7 @@ const STAGE_W = 300;
 /** Typical widths for common placements, as a starting point. */
 const PLACEMENTS: [string, number][] = [['Wrist', 5], ['Forearm', 9], ['Calf', 12], ['Thigh', 16], ['Chest', 22], ['Back', 32]];
 const SHEET_W = 150;
+type Way = 'plain' | 'mirrored';
 const MIN_WIDTH_CM = 2;
 
 export default function PrintScreen() {
@@ -29,11 +30,9 @@ export default function PrintScreen() {
   const updateStencil = useStore((st) => st.updateStencil);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useScreenError();
-  // Inkjet stencil ink needs flipping. Thermal printers differ, so they start unflipped and the artist can switch it.
-  const mirrorFor = (p: Printer) => p === 'inkjet' && settings.mirror;
-  // What they set the switch to. Until they touch it, prints follow the printer and saved pictures aren't flipped.
-  const [mirrorChoice, setMirror] = useState<boolean | null>(null);
-  const mirror = mirrorChoice ?? mirrorFor(settings.printer);
+  // A back-to-front tattoo can't be undone, so there's no default: they pick a way round before each print.
+  const [way, setWay] = useState<Way | null>(null);
+  const mirror = way === 'mirrored';
   const [format, setFormat] = useState<ExportFormat>('pdf');
   const [fourK, setFourK] = useState(false);
   // While − or + is held: shown straight away, saved (and backed up) once on release.
@@ -80,10 +79,22 @@ export default function PrintScreen() {
       error={error}
       footer={
         <>
-          <Button title={`${sheets > 1 ? `Print ${sheets} sheets at 100%` : 'Print at 100%'}${mirror ? ' · ⇋ Flipped' : ''}`} loading={busy === 'print'} onPress={() => run('print', () => printStencil(s, opts))} />
+          <View style={{ gap: 6 }}>
+            <T.Label>Which way round?</T.Label>
+            <Segmented<Way> options={['plain', 'mirrored']} labels={{ plain: 'Not mirrored', mirrored: '⇋ Mirrored' }} value={way} onChange={setWay} />
+          </View>
+          <Button
+            title={!way ? 'Choose which way round to print' : sheets > 1 ? `Print ${sheets} sheets at 100%` : 'Print at 100%'}
+            disabled={!way}
+            loading={busy === 'print'}
+            onPress={() => run('print', async () => {
+              await printStencil(s, opts);
+              setWay(null);
+            })}
+          />
           <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
             <Segmented<ExportFormat> options={['pdf', 'png', 'jpg']} labels={{ pdf: 'PDF', png: 'PNG', jpg: 'JPG' }} value={format} onChange={setFormat} style={{ flex: 1 }} />
-            <Button variant="secondary" title="Save" loading={busy === 'save'} onPress={() => run('save', () => exportStencil(s, format, format === 'pdf' ? opts : { ...opts, mirror: mirrorChoice ?? false }))} style={{ paddingHorizontal: 22 }} />
+            <Button variant="secondary" title="Save" loading={busy === 'save'} onPress={() => run('save', () => exportStencil(s, format, opts))} disabled={format === 'pdf' && !way} style={{ paddingHorizontal: 22 }} />
           </View>
         </>
       }
@@ -117,22 +128,14 @@ export default function PrintScreen() {
         <Text style={styles.sizeTag}>
           {formatLength(width, units)} × {formatLength(height, units)}
         </Text>
-        <Pressable
-          accessibilityRole="switch"
-          accessibilityLabel="Mirror for transfer"
-          accessibilityState={{ checked: mirror }}
-          onPress={() => setMirror(!mirror)}
-          style={[styles.mirrorTag, mirror && styles.mirrorTagOn]}
-        >
-          <Text style={[styles.mirrorText, mirror && styles.mirrorTextOn]}>
-            {mirror ? '⇋ Flipped for printing · Tap to undo' : 'Not flipped · Tap to mirror'}
-          </Text>
-        </Pressable>
         {mirror ? (
-          <T.Small style={{ textAlign: 'center' }}>
-            {mirrorChoice ? 'Prints and saved files come out back to front.' : 'Prints and PDFs come out back to front, so they read right on skin. Saved PNG and JPG pictures aren’t flipped.'}
-          </T.Small>
+          <View style={styles.mirrorTag}>
+            <Text style={styles.mirrorText}>⇋ Mirrored</Text>
+          </View>
         ) : null}
+        <T.Small style={{ textAlign: 'center' }}>
+          {mirror ? 'Prints and saved files come out back to front.' : 'Inkjet stencil ink usually needs mirroring, so it reads right on skin. Thermal printers differ, so do a small test print first.'}
+        </T.Small>
         {printer === 'thermal' ? <T.Small style={{ textAlign: 'center' }}>Black here because thermal printers use heat, not ink. It comes out purple on stencil paper.</T.Small> : null}
       </View>
 
@@ -160,7 +163,7 @@ export default function PrintScreen() {
         <T.Label>Printer</T.Label>
         <Segmented<Printer> options={['thermal', 'inkjet', 'tablet']} labels={{ thermal: 'Thermal', inkjet: 'Inkjet', tablet: 'Tablet' }} value={printer} onChange={(p) => {
             updateSettings({ printer: p });
-            setMirror(null);
+            setWay(null);
           }} />
         <T.Small>{PRINTERS[printer].note}</T.Small>
         <T.Label>Line colour</T.Label>
@@ -189,13 +192,6 @@ export default function PrintScreen() {
       <Card style={{ gap: 14 }}>
         <View style={styles.rowBetween}>
           <View style={{ flex: 1 }}>
-            <T.Label>Mirror for transfer</T.Label>
-            <T.Small>Flips the print so words and faces read the right way once it&apos;s on skin. It starts on for inkjet only. Thermal printers differ, so do a small test print first.</T.Small>
-          </View>
-          <Toggle label="Mirror for transfer" value={mirror} onChange={setMirror} />
-        </View>
-        <View style={styles.rowBetween}>
-          <View style={{ flex: 1 }}>
             <T.Label>4K image</T.Label>
             <T.Small>{format === 'pdf' ? 'For PNG and JPG. PDFs are always print sharp (300 dpi).' : `Saves ${px.w} × ${px.h} px with smooth, crisp lines`}</T.Small>
           </View>
@@ -216,10 +212,8 @@ const styles = StyleSheet.create({
   stage: { alignItems: 'center', paddingVertical: 14, backgroundColor: colors.surface, borderRadius: 20, borderWidth: 1, borderColor: colors.border, gap: 10 },
   sheet: { backgroundColor: colors.white, borderRadius: 3, overflow: 'hidden' },
   sheetLabel: { position: 'absolute', right: 4, bottom: 3, fontFamily: fonts.semibold, fontSize: 9, color: colors.faint },
-  mirrorTag: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: colors.borderStrong },
-  mirrorTagOn: { borderColor: colors.accent, backgroundColor: colors.accent },
-  mirrorText: { fontFamily: fonts.medium, fontSize: 12, color: colors.boneDim },
-  mirrorTextOn: { color: colors.accentInk, fontFamily: fonts.semibold },
+  mirrorTag: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 99, backgroundColor: colors.accent },
+  mirrorText: { fontFamily: fonts.semibold, fontSize: 12, color: colors.accentInk },
   sizeTag: { fontFamily: fonts.semibold, fontSize: 13, color: colors.accentSoft },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   inks: { flexDirection: 'row', gap: 8 },

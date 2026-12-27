@@ -91,7 +91,6 @@ export type Settings = {
   portraitAuto: boolean;
   units: Units;
   paper: Paper;
-  mirror: boolean;
   notifications: boolean;
   ink: Ink;
   printer: Printer;
