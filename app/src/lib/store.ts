@@ -83,7 +83,6 @@ export const defaultSettings: Settings = {
   portraitAuto: true,
   units: 'cm',
   paper: 'A4',
-  mirror: true,
   notifications: true,
   ink: 'black',
   printer: 'thermal',

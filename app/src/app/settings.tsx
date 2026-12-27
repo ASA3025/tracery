@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { ActionSheetIOS, Alert, Linking, Platform, View } from 'react-native';
 
-import { Button, Group, Row, Screen, Segmented, T, Toggle, TopBar, useScreenError } from '@/components/ui';
+import { Button, Group, Row, Screen, Segmented, T, TopBar, useScreenError } from '@/components/ui';
 import { api } from '@/lib/api';
 import { config, isDemoMode } from '@/lib/config';
 import { errorText } from '@/lib/errors';
@@ -103,7 +103,6 @@ export default function Settings() {
       <Group title="Printing">
         <Row label="Units" right={<View style={{ width: 120 }}><Segmented<Units> options={['cm', 'in']} value={settings.units} onChange={(u) => update({ units: u })} /></View>} />
         <Row label="Default paper" value={settings.paper} onPress={() => pick<Paper>('Default paper', ['A4', 'Letter', 'Thermal'], (v) => update({ paper: v }))} />
-        <Row label="Mirror inkjet prints" right={<Toggle label="Mirror inkjet prints" value={settings.mirror} onChange={(mirror) => update({ mirror })} />} />
       </Group>
 
       <Group title="App">
