@@ -149,6 +149,12 @@ export async function resetPassword(email: string, code: string, password: strin
   apply(token, account, 'email');
 }
 
+/** For someone already signed in with email. They stay signed in. */
+export async function changePassword(current: string, password: string) {
+  const { account } = await api.changePassword(current, password);
+  useStore.getState().updateAccount(account);
+}
+
 /** Keep using the guest account on this phone. */
 export async function continueAsGuest() {
   await bootstrapSession();

@@ -3,15 +3,17 @@
  * Place it (drag, pinch, twist), wrap it round a limb, bend it to fit,
  * and measure the skin so the preview shows the real printed size.
  */
-import { BlendMode, Canvas, Circle, Group, Image as SkImageView, Line, Picture, Skia, useCanvasRef } from '@shopify/react-native-skia';
+import { BlendMode, Canvas, Circle, Group, Image as SkImageView, Line, Picture, Skia, type SkImage, type SkPicture } from '@shopify/react-native-skia';
 import * as ImagePicker from 'expo-image-picker';
 import { File, Paths } from 'expo-file-system';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, PixelRatio, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture, usePinchGesture, useRotationGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Icon } from '@/components/Icon';
 import { LengthStepper } from '@/components/LengthStepper';
 import Slider from '@/components/Slider';
 import { Button, Screen, Segmented, T, TopBar, useScreenError } from '@/components/ui';
@@ -41,7 +43,6 @@ export default function SkinPreview() {
   const addStencil = useStore((st) => st.addStencil);
   const art = useLocalImage(s ? (s.cleanUri ?? s.previewUri) : null);
   const photo = useLocalImage(s?.skinPhotoUri ?? null);
-  const canvasRef = useCanvasRef();
 
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<Mode>('place');
@@ -56,6 +57,7 @@ export default function SkinPreview() {
   const [ink, setInk] = useState<Ink>('purple'); // thermal stencils transfer purple
   const [ruler, setRuler] = useState<[Pt, Pt] | null>(null);
   const [rulerCm, setRulerCm] = useState(8);
+  const [previewing, setPreviewing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useScreenError(8000); // it floats over the canvas, so it can't stay
 
@@ -184,7 +186,7 @@ export default function SkinPreview() {
   const resize = (next: { w: number; h: number }) => {
     if (next.w === box.w && next.h === box.h) return;
     if (box.w && box.h && photo) {
-      const { k, move } = coverChange({ w: photo.width(), h: photo.height() }, box, next);
+      const { k, move } = coverChange(photoSize(photo), box, next);
       if (place) setPlace({ ...place, ...move(place), scale: (place.scale * k * box.w) / next.w });
       if (ruler) setRuler([move(ruler[0]), move(ruler[1])]);
       const armShare = ((0.1 + (0.9 * arm) / 100) * k * box.w) / next.w;
@@ -216,7 +218,7 @@ export default function SkinPreview() {
 
   const startMeasure = () => {
     setMode('measure');
-    if (!ruler && box.w) setRuler([{ x: box.w * 0.3, y: box.h * 0.82 }, { x: box.w * 0.7, y: box.h * 0.82 }]);
+    if (!ruler && box.w) setRuler([{ x: box.w * 0.3, y: box.h * 0.7 }, { x: box.w * 0.7, y: box.h * 0.7 }]);
   };
 
   const run = async (key: string, fn: () => Promise<void>) => {
@@ -233,8 +235,8 @@ export default function SkinPreview() {
 
   const shareMockup = () =>
     run('share', async () => {
-      const snap = canvasRef.current?.makeImageSnapshot();
-      if (!snap) throw new Error('Nothing to share yet');
+      if (!photo || !picture) throw new Error('Nothing to share yet');
+      const snap = drawMockup(photo, picture, box, p);
       const file = new File(Paths.cache, `tracery-mockup-${Date.now()}.jpg`);
       file.create();
       file.write(encode(snap, 'jpg'), { encoding: 'base64' });
@@ -282,50 +284,60 @@ export default function SkinPreview() {
           <Button variant="secondary" title="Choose from library" onPress={() => pickPhoto(false)} style={{ alignSelf: 'stretch' }} />
         </View>
       ) : (
-        <GestureDetector gesture={gesture}>
-          <View style={styles.stage} onLayout={(e) => resize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-            {box.w ? (
-              <Canvas ref={canvasRef} style={StyleSheet.absoluteFill}>
-                {photo ? <SkImageView image={photo} x={0} y={0} width={box.w} height={box.h} fit="cover" /> : null}
-                {picture ? (
-                  <Group transform={[{ translateX: p.x }, { translateY: p.y }, { rotate: p.rot }, { scale: p.scale }]}>
-                    <Picture picture={picture} />
-                  </Group>
-                ) : null}
-                {mode === 'place' && armW > 0 ? (
-                  <Group>
-                    {limbLines.map(([a, b], k) => (
-                      <Line key={k} p1={a} p2={b} color={k ? 'rgba(255,216,77,0.8)' : 'rgba(255,255,255,0.5)'} strokeWidth={2} />
-                    ))}
-                  </Group>
-                ) : null}
-                {mode === 'bend'
-                  ? Array.from({ length: GRID * GRID }, (_, k) => {
-                      const h = handleAt(k % GRID, Math.floor(k / GRID));
-                      return <Circle key={k} cx={h.x} cy={h.y} r={9} color="rgba(255,255,255,0.9)" style="fill" />;
-                    })
-                  : null}
-                {mode === 'measure' && ruler ? (
-                  <Group>
-                    <Line p1={ruler[0]} p2={ruler[1]} color="#FFD84D" strokeWidth={3} />
-                    <Circle cx={ruler[0].x} cy={ruler[0].y} r={11} color="#FFD84D" />
-                    <Circle cx={ruler[1].x} cy={ruler[1].y} r={11} color="#FFD84D" />
-                  </Group>
-                ) : null}
-              </Canvas>
-            ) : null}
-            {mode === 'measure' && rulerMid ? (
-              <Text pointerEvents="none" style={[styles.badge, { position: 'absolute', left: rulerMid.x - 40, top: rulerMid.y - 40, width: 80, textAlign: 'center' }]}>
-                {formatLength(rulerCm, settings.units)}
-              </Text>
-            ) : null}
-            {mode === 'measure' && !ruler ? (
-              <Text pointerEvents="none" style={[styles.badge, styles.sizeBadge]}>Tap Measure again to place the ruler</Text>
-            ) : null}
-            {realWidthCm ? <Text pointerEvents="none" style={[styles.badge, styles.sizeBadge]}>Stencil ≈ {formatLength(realWidthCm, settings.units)} wide</Text> : null}
-          </View>
-        </GestureDetector>
+        <View style={{ flex: 1 }}>
+          <GestureDetector gesture={gesture}>
+            <View style={styles.stage} onLayout={(e) => resize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+              {box.w ? (
+                <Canvas style={StyleSheet.absoluteFill}>
+                  {photo ? <SkImageView image={photo} x={0} y={0} width={box.w} height={box.h} fit="cover" /> : null}
+                  {picture ? (
+                    <Group transform={[{ translateX: p.x }, { translateY: p.y }, { rotate: p.rot }, { scale: p.scale }]}>
+                      <Picture picture={picture} />
+                    </Group>
+                  ) : null}
+                  {mode === 'place' && armW > 0 ? (
+                    <Group>
+                      {limbLines.map(([a, b], k) => (
+                        <Line key={k} p1={a} p2={b} color={k ? 'rgba(255,216,77,0.8)' : 'rgba(255,255,255,0.5)'} strokeWidth={2} />
+                      ))}
+                    </Group>
+                  ) : null}
+                  {mode === 'bend'
+                    ? Array.from({ length: GRID * GRID }, (_, k) => {
+                        const h = handleAt(k % GRID, Math.floor(k / GRID));
+                        return <Circle key={k} cx={h.x} cy={h.y} r={9} color="rgba(255,255,255,0.9)" style="fill" />;
+                      })
+                    : null}
+                  {mode === 'measure' && ruler ? (
+                    <Group>
+                      <Line p1={ruler[0]} p2={ruler[1]} color="#FFD84D" strokeWidth={3} />
+                      <Circle cx={ruler[0].x} cy={ruler[0].y} r={11} color="#FFD84D" />
+                      <Circle cx={ruler[1].x} cy={ruler[1].y} r={11} color="#FFD84D" />
+                    </Group>
+                  ) : null}
+                </Canvas>
+              ) : null}
+              {mode === 'measure' && rulerMid ? (
+                <Text pointerEvents="none" style={[styles.badge, { position: 'absolute', left: rulerMid.x - 40, top: rulerMid.y - 40, width: 80, textAlign: 'center' }]}>
+                  {formatLength(rulerCm, settings.units)}
+                </Text>
+              ) : null}
+              {mode === 'measure' && !ruler ? (
+                <Text pointerEvents="none" style={[styles.badge, styles.sizeBadge]}>Tap Measure again to place the ruler</Text>
+              ) : null}
+              {realWidthCm ? <Text pointerEvents="none" style={[styles.badge, styles.sizeBadge]}>Stencil ≈ {formatLength(realWidthCm, settings.units)} wide</Text> : null}
+            </View>
+          </GestureDetector>
+          {photo && picture ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Preview without the guides" hitSlop={8} onPress={() => setPreviewing(true)} style={({ pressed }) => [styles.previewButton, pressed && { opacity: 0.85 }]}>
+              <Icon name="eye" size={18} />
+              <Text style={styles.previewText}>Preview</Text>
+            </Pressable>
+          ) : null}
+        </View>
       )}
+
+      {photo && picture ? <CleanPreview visible={previewing} photo={photo} picture={picture} box={box} place={p} onClose={() => setPreviewing(false)} /> : null}
 
       {s.skinPhotoUri ? (
         <View style={styles.panel}>
@@ -413,6 +425,57 @@ export default function SkinPreview() {
   );
 }
 
+const photoSize = (photo: SkImage) => ({ w: photo.width(), h: photo.height() });
+
+/** Just the design on the skin: the whole photo, with no guide lines, dots, ruler or controls on it. */
+function CleanPreview({ visible, photo, picture, box, place, onClose }: { visible: boolean; photo: SkImage; picture: SkPicture; /** The box the design was placed in. */ box: { w: number; h: number }; place: Place; onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  const [view, setView] = useState({ w: 0, h: 0 });
+  const { k, move } = coverChange(photoSize(photo), box, view, 'contain');
+  const at = move(place);
+  const fit = Math.min(view.w / photo.width(), view.h / photo.height());
+  const w = photo.width() * fit, h = photo.height() * fit;
+  const rect = Skia.XYWHRect((view.w - w) / 2, (view.h - h) / 2, w, h);
+  return (
+    <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
+      <View style={[styles.preview, { paddingTop: insets.top + 8, paddingBottom: Math.max(insets.bottom, 16) }]}>
+        <View style={{ flex: 1 }} onLayout={(e) => setView({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+          {view.w ? (
+            <Canvas style={StyleSheet.absoluteFill} accessibilityLabel="The design on the skin">
+              <SkImageView image={photo} rect={rect} fit="fill" />
+              <Group clip={rect}>
+                <Group transform={[{ translateX: at.x }, { translateY: at.y }, { rotate: place.rot }, { scale: place.scale * k }]}>
+                  <Picture picture={picture} />
+                </Group>
+              </Group>
+            </Canvas>
+          ) : null}
+        </View>
+        <Button variant="secondary" title="Back to editing" onPress={onClose} style={{ marginHorizontal: 24 }} />
+      </View>
+    </Modal>
+  );
+}
+
+/** The picture the client gets: the same crop as on screen, without the guides. */
+function drawMockup(photo: SkImage, picture: SkPicture, box: { w: number; h: number }, place: Place) {
+  const px = PixelRatio.get();
+  const w = Math.round(box.w * px), h = Math.round(box.h * px);
+  const surface = Skia.Surface.MakeOffscreen(w, h) ?? Skia.Surface.Make(w, h);
+  if (!surface) throw new Error('Could not create image');
+  const canvas = surface.getCanvas();
+  canvas.scale(px, px);
+  const fit = Math.max(box.w / photo.width(), box.h / photo.height());
+  const pw = photo.width() * fit, ph = photo.height() * fit;
+  canvas.drawImageRect(photo, Skia.XYWHRect(0, 0, photo.width(), photo.height()), Skia.XYWHRect((box.w - pw) / 2, (box.h - ph) / 2, pw, ph), Skia.Paint());
+  canvas.translate(place.x, place.y);
+  canvas.rotate((place.rot * 180) / Math.PI, 0, 0);
+  canvas.scale(place.scale, place.scale);
+  canvas.drawPicture(picture);
+  surface.flush();
+  return surface.makeImageSnapshot();
+}
+
 const styles = StyleSheet.create({
   stage: { flex: 1, marginHorizontal: 16, borderRadius: 20, overflow: 'hidden', backgroundColor: colors.surface },
   empty: { alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24, borderWidth: 1, borderColor: colors.border },
@@ -421,5 +484,8 @@ const styles = StyleSheet.create({
   swatch: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: 'transparent' },
   swatchOn: { borderColor: colors.bone },
   badge: { fontFamily: fonts.semibold, fontSize: 12, color: colors.ink, backgroundColor: '#FFD84D', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, overflow: 'hidden' },
+  previewButton: { position: 'absolute', right: 28, bottom: 12, flexDirection: 'row', alignItems: 'center', gap: 6, height: 38, paddingHorizontal: 14, borderRadius: 99, backgroundColor: 'rgba(15,14,13,0.78)' },
+  previewText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.bone },
+  preview: { flex: 1, backgroundColor: colors.ink, gap: 12 },
   sizeBadge: { position: 'absolute', top: 12, alignSelf: 'center' },
 });

@@ -62,6 +62,10 @@ export type Account = {
   token: string | null;
   artistName: string | null;
   studio: string | null;
+  /** The address they sign in with. Missing until the server has been asked. */
+  email?: string | null;
+  /** False for guests, and for Apple/Google accounts that never set one. */
+  hasPassword?: boolean;
   signedInWith: 'apple' | 'google' | 'email' | 'guest' | null;
   plan: PlanId | null;
   creditsLeft: number;
@@ -112,6 +116,8 @@ export type PhotoAnalysis = { subject: string | null; category: Category; portra
 /** An AI stencil the app has asked the server for and not yet received. */
 export type PendingJob = {
   requestId: string;
+  /** The artist pressed Cancel, but the server hasn't confirmed it yet (no connection). */
+  cancelled?: boolean;
   startedAt: number;
   opts: {
     /** A copy of the photo kept until the stencil arrives. */

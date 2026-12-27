@@ -217,6 +217,36 @@ test('password reset by emailed code', async () => {
   assert.equal((await postJson('/v1/auth/email/login', { email: 'r@example.com', password: 'second-password' })).status, 200);
 });
 
+test('changing the password needs the current one', async () => {
+  const email = 'change@example.com';
+  const up = (await (await postJson('/v1/auth/email/signup', { email, password: 'first-password' })).json()) as any;
+  assert.equal(up.account.hasPassword, true);
+  assert.equal((await postJson('/v1/me/password', { current: 'first-password', password: 'second-password' })).status, 401, 'no session');
+  await postJson('/v1/auth/email/forgot', { email });
+  const code = /(\d{6})/.exec(sent[0]!.text)![1]!;
+  const change = (current: string, password: string) => post('/v1/me/password', up.token, { current, password });
+  assert.equal((await change('wrong-password', 'second-password')).status, 403);
+  assert.equal((await change('first-password', 'short')).status, 400);
+  assert.equal((await postJson('/v1/auth/email/login', { email, password: 'first-password' })).status, 200, 'nothing changed yet');
+  assert.equal((await change('first-password', 'second-password')).status, 200);
+  assert.equal((await postJson('/v1/auth/email/login', { email, password: 'first-password' })).status, 401);
+  assert.equal((await postJson('/v1/auth/email/login', { email, password: 'second-password' })).status, 200);
+  assert.equal((await postJson('/v1/auth/email/reset', { email, code, password: 'third-password' })).status, 401, 'an older reset code no longer works');
+  for (let i = 0; i < 10; i++) await change('wrong-password', 'third-password');
+  assert.equal((await change('second-password', 'third-password')).status, 429);
+});
+
+test('Apple and Google accounts show their email and have no password to change', async () => {
+  const g = await guest('install-google-1');
+  assert.equal(g.account.hasPassword, false);
+  assert.equal(g.account.email, null);
+  getDb().prepare('UPDATE users SET google_sub = ?, identity_email = ? WHERE id = ?').run('google-1', 'artist@example.com', g.account.userId);
+  const { account } = (await (await app.request('/v1/me', { headers: { Authorization: `Bearer ${g.token}` } })).json()) as any;
+  assert.equal(account.email, 'artist@example.com');
+  assert.equal(account.hasPassword, false);
+  assert.equal((await post('/v1/me/password', g.token, { current: '', password: 'second-password' })).status, 409);
+});
+
 test('forgot password on a Google or Apple account sets a first password for that same account', async () => {
   const { users } = await import('../src/db.js');
   for (const [email, sub, name] of [['goog@example.com', { google_sub: 'g-1' }, 'Google'], ['app@example.com', { apple_sub: 'a-1' }, 'Apple']] as const) {
@@ -504,7 +534,7 @@ test('stencil jobs: the same request id is made and charged once, and can be col
   assert.equal(theirs.status, 404);
 });
 
-test('cancelling a stencil: nothing charged or saved, before or during the drawing; a finished one stays', async () => {
+test('cancelling a stencil: nothing charged or saved, before, during or after the drawing', async () => {
   let release = () => {};
   let started = () => {};
   const drawing = new Promise<void>((r) => { started = r; });
@@ -541,9 +571,24 @@ test('cancelling a stencil: nothing charged or saved, before or during the drawi
   assert.equal(aiCalls, 0);
 
   assert.equal((await send(app, 'req_too_late')).status, 200);
-  assert.equal(await cancel(app, 'req_too_late'), false);
-  assert.equal((await send(app, 'req_too_late')).status, 200);
   assert.equal(await freeLeft(), 2);
+  // Finished, but it never reached the phone: given back once, however often Cancel is pressed.
+  assert.deepEqual(await Promise.all([cancel(app, 'req_too_late'), cancel(app, 'req_too_late')]), [true, true]);
+  assert.equal((await send(app, 'req_too_late')).status, 409);
+  assert.equal(await freeLeft(), 3);
+
+  // On a plan it goes back to the monthly allowance, and taking finished ones back is capped per day.
+  await post('/v1/dev/grant', token, { plan: 'starter' });
+  const creditsLeft = async () => ((await (await app.request('/v1/me', { headers })).json()) as any).account.creditsLeft;
+  const full = await creditsLeft();
+  for (let i = 0; i < 9; i++) {
+    assert.equal((await send(app, `req_undo_${i}00`)).status, 200);
+    assert.equal(await cancel(app, `req_undo_${i}00`), true);
+  }
+  assert.equal(await creditsLeft(), full);
+  assert.equal((await send(app, 'req_over_cap')).status, 200);
+  assert.equal(await cancel(app, 'req_over_cap'), false);
+  assert.equal(await creditsLeft(), full - 1);
 });
 
 test('guest previews follow the artist into an account they already have', async () => {

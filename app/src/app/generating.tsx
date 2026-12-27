@@ -6,11 +6,13 @@ import { Alert, Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { Button, Card, ErrorText, Screen, T, TopBar } from '@/components/ui';
 import { ApiError } from '@/lib/api';
+import { prepareStencil } from '@/lib/decoded';
 import { useDraft } from '@/lib/draft';
 import { errorText } from '@/lib/errors';
 import { cancelStencil, makeStencil, newRequestId, StillWorking } from '@/lib/stencils';
 import { isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
+import { useConnectionNote } from '@/lib/useConnectionNote';
 
 const STEPS = ['Found the subject', 'Mapped the edges', 'Cleaning up lines', 'Sizing for print'];
 
@@ -21,6 +23,7 @@ export default function Generating() {
   /** Why it stopped. `late`: the server is still at it, so the stencil will turn up in the Library. */
   const [stopped, setStopped] = useState<{ message: string; late: boolean } | null>(null);
   const [requestId] = useState(newRequestId);
+  const slow = useConnectionNote(requestId);
   const scan = useRef(new Animated.Value(0)).current;
   const setOnboarded = useStore((s) => s.setOnboarded);
 
@@ -51,7 +54,9 @@ export default function Generating() {
       subject: draft.subject,
       category: draft.category,
     }, requestId)
-      .then((s) => {
+      .then(async (s) => {
+        // Decode it first, so the next screen opens with the stencil already drawn.
+        await prepareStencil(s);
         if (!alive || cancelled.current) return;
         setOnboarded(true);
         router.replace(`/stencil/${s.id}`);
@@ -81,7 +86,7 @@ export default function Generating() {
 
   const cancel = () => {
     cancelled.current = true;
-    // If this fails (no connection) the stencil still turns up in the Library.
+    // Costs nothing. With no connection it's remembered and sent later.
     cancelStencil(requestId).catch(() => undefined);
     router.back();
   };
@@ -127,6 +132,12 @@ export default function Generating() {
         <T.Title accessibilityLiveRegion="polite">Tracing your stencil…</T.Title>
         <T.Small>Usually about 20 seconds</T.Small>
       </View>
+      {slow ? (
+        <Card style={{ gap: 4, borderColor: colors.accent }}>
+          <T.Label accessibilityLiveRegion="polite">{slow.title}</T.Label>
+          <T.Small>{slow.body}</T.Small>
+        </Card>
+      ) : null}
       <Card style={{ gap: 12 }}>
         {STEPS.map((label, i) => (
           <View key={label} style={styles.step}>

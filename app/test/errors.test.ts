@@ -10,6 +10,9 @@ test('each sign-in error lands beside the field it is about', () => {
   assert.equal(at('verify', { status: 401, message: 'That code is wrong or has expired' }), 'code');
   assert.equal(at('signup', { status: 400, message: 'Enter a valid email address' }), 'email');
   assert.equal(at('signup', { status: 400, message: 'Use a password of at least 8 characters' }), 'password');
+  assert.equal(at('change', { status: 403, message: 'That isn’t your current password', code: 'wrong_password' }), 'current');
+  assert.equal(at('change', { status: 400, message: 'Use a password of at least 8 characters' }), 'password');
+  assert.equal(at('change', { status: 401, message: 'Please sign in again', code: 'auth' }), 'form');
   assert.equal(at('signin', { status: 429, message: 'Too many tries.' }), 'form');
   assert.equal(at('forgot', { status: 503, message: 'Not switched on yet.' }), 'form');
 });

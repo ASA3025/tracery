@@ -1,17 +1,17 @@
-import { router } from 'expo-router';
-import { useEffect, useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Icon } from '@/components/Icon';
+import { Field, MatchNote, StrengthBar } from '@/components/FormField';
 import { Button, ErrorText, Screen, T, TopBar } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { resetPassword, sendResetCode, sendSignUpCode, signInWithEmail, signUpWithEmail } from '@/lib/auth';
-import { PASSWORD_MIN, passwordStrength } from '@/lib/password';
+import { PASSWORD_MIN } from '@/lib/password';
 import { emailFormError, type EmailMode as Mode, type FormError } from '@/lib/errors';
 import { useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 
-const TITLES: Record<Mode, { title: string; body: string; action: string }> = {
+const TITLES: Record<Exclude<Mode, 'change'>, { title: string; body: string; action: string }> = {
   signin: { title: 'Sign in with email', body: 'Welcome back. Your library and plan follow you to any phone.', action: 'Sign in' },
   signup: { title: 'Create your account', body: 'Use any email. You’ll sign in with it on any phone.', action: 'Continue' },
   verify: { title: 'Confirm your email', body: '', action: 'Create account' },
@@ -20,8 +20,10 @@ const TITLES: Record<Mode, { title: string; body: string; action: string }> = {
 };
 
 export default function EmailSignIn() {
-  const [mode, setMode] = useState<Mode>('signin');
-  const [email, setEmail] = useState('');
+  /** Set when a signed-in artist forgot their password while changing it: the address to reset. */
+  const { forgot } = useLocalSearchParams<{ forgot?: string }>();
+  const [mode, setMode] = useState<Exclude<Mode, 'change'>>(forgot ? 'forgot' : 'signin');
+  const [email, setEmail] = useState(forgot ?? '');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -37,12 +39,12 @@ export default function EmailSignIn() {
   const done = () => {
     const wasOnboarded = useStore.getState().onboarded;
     setOnboarded(true);
-    // Leave both the email screen and the sign-in screen behind it.
+    // Leave both the email screen and the screen behind it (sign-in, or change password).
     if (wasOnboarded && router.canDismiss()) router.dismiss(2);
     else router.replace('/(tabs)');
   };
 
-  const switchMode = (next: Mode) => {
+  const switchMode = (next: typeof mode) => {
     setMode(next);
     // Each screen starts with an empty password: a new one is no use for signing in, or the other way round.
     setPassword('');
@@ -153,7 +155,7 @@ export default function EmailSignIn() {
             keyboardType="email-address"
             textContentType={mode === 'signup' ? 'username' : 'emailAddress'}
             autoComplete="email"
-            editable={mode !== 'reset'}
+            editable={mode !== 'reset' && !forgot}
           >
             {error?.offerSignIn ? (
               <Pressable accessibilityRole="button" onPress={() => switchMode('signin')} hitSlop={8}>
@@ -214,7 +216,7 @@ export default function EmailSignIn() {
           <Button variant="ghost" title="Already have an account? Sign in" onPress={() => switchMode('signin')} />
         ) : mode === 'verify' ? (
           <Button variant="ghost" title="Use a different email" disabled={busy} onPress={backToSignUp} />
-        ) : (
+        ) : forgot ? null : (
           <Button variant="ghost" title="Back to sign in" onPress={() => switchMode('signin')} />
         )}
       </Screen>
@@ -249,119 +251,7 @@ function Resend({ sent, busy, onPress }: { sent: { at: number; again: boolean };
   );
 }
 
-const LEVEL_COLORS = [colors.danger, colors.danger, colors.warning, colors.good, colors.success] as const;
-
-/** Four segments that fill and change colour as the password gets stronger. The word says it too, not only the colour. */
-function StrengthBar({ password, email }: { password: string; email: string }) {
-  if (!password) return <T.Small>At least {PASSWORD_MIN} characters</T.Small>;
-  const { level, label, tip } = passwordStrength(password, email);
-  const color = LEVEL_COLORS[level];
-  return (
-    <View style={{ gap: 6, marginTop: 2 }} accessible accessibilityLiveRegion="polite" accessibilityLabel={`Password strength: ${label}.${tip ? ` ${tip}.` : ''}`}>
-      <View style={styles.strengthTrack}>
-        {[1, 2, 3, 4].map((n) => (
-          <View key={n} style={[styles.strengthSegment, n <= Math.max(level, 1) && { backgroundColor: color, opacity: level === 0 ? 0.5 : 1 }]} />
-        ))}
-      </View>
-      <T.Small>
-        <Text style={{ color, fontFamily: fonts.semibold }}>{label}</Text>
-        {tip ? `  ${tip}` : ''}
-      </T.Small>
-    </View>
-  );
-}
-
-function MatchNote({ password, confirm }: { password: string; confirm: string }) {
-  if (!confirm) return null;
-  if (confirm === password) return <T.Small style={{ color: colors.success }}>Passwords match</T.Small>;
-  // Still typing and right so far: don't call it a mistake yet.
-  if (password.startsWith(confirm)) return null;
-  return <T.Small accessibilityLiveRegion="polite" style={{ color: colors.danger }}>Passwords don’t match</T.Small>;
-}
-
-function Field({
-  label,
-  value,
-  onChange,
-  onFocus,
-  onBlur,
-  error,
-  secure,
-  visible = false,
-  onToggleVisible,
-  note,
-  children,
-  editable = true,
-  keyboardType,
-  textContentType,
-  autoComplete,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  onFocus?: () => void;
-  onBlur?: () => void;
-  /** Shown in red under the box, which turns red too. */
-  error?: string;
-  secure?: boolean;
-  /** Show a secure field's text instead of dots. */
-  visible?: boolean;
-  onToggleVisible?: () => void;
-  /** Beside the label, so the keyboard can't cover it. */
-  note?: ReactNode;
-  /** Under the box. */
-  children?: ReactNode;
-  editable?: boolean;
-  keyboardType?: 'email-address' | 'number-pad';
-  textContentType?: 'name' | 'username' | 'emailAddress' | 'password' | 'newPassword' | 'oneTimeCode';
-  autoComplete?: 'name' | 'email' | 'current-password' | 'new-password' | 'one-time-code';
-}) {
-  return (
-    <View style={{ gap: 6 }}>
-      <View style={styles.labelRow}>
-        <T.Label>{label}</T.Label>
-        {note}
-      </View>
-      <View>
-        <TextInput
-          value={value}
-          onChangeText={onChange}
-          onFocus={onFocus}
-          onBlur={onBlur}
-          secureTextEntry={secure && !visible}
-          editable={editable}
-          autoCapitalize={textContentType === 'name' ? 'words' : 'none'}
-          autoCorrect={false}
-          keyboardType={keyboardType}
-          textContentType={textContentType}
-          autoComplete={autoComplete}
-          accessibilityLabel={label}
-          placeholderTextColor={colors.faint}
-          style={[styles.input, onToggleVisible && { paddingRight: 52 }, !editable && { opacity: 0.6 }, error ? { borderColor: colors.danger } : null]}
-        />
-        {onToggleVisible ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={visible ? 'Hide password' : 'Show password'}
-            onPress={onToggleVisible}
-            style={({ pressed }) => [styles.eye, pressed && { opacity: 0.6 }]}
-          >
-            <Icon name={visible ? 'eyeOff' : 'eye'} color={colors.subtle} />
-          </Pressable>
-        ) : null}
-      </View>
-      {error ? <ErrorText>{error}</ErrorText> : null}
-      {children}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  input: { fontFamily: fonts.body, fontSize: 16, color: colors.bone, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 12, paddingHorizontal: 14, height: 52 },
-  labelRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12 },
-  eye: { position: 'absolute', right: 0, top: 0, width: 52, height: 52, alignItems: 'center', justifyContent: 'center' },
-  strengthTrack: { flexDirection: 'row', gap: 5 },
-  strengthSegment: { flex: 1, height: 5, borderRadius: 3, backgroundColor: colors.borderStrong },
   resend: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 6 },
   link: { fontFamily: fonts.body, fontSize: 15, color: colors.accentText },
 });

@@ -23,11 +23,22 @@ export const canUseAi = (u: User) => isTester(u) || u.topup_left > 0 || (u.plan 
  * bought top-ups last, so nothing paid for is used up early. Without a plan, leftover top-ups go
  * before the free trial, because they give a clean file (`paid`) and the trial a watermarked one.
  */
-export function chargeAi(u: User): { user: User; paid: boolean } {
-  if (isTester(u)) return { user: u, paid: true };
-  if (u.plan !== null && u.credits_left > 0) return { user: users.update(u.id, { credits_left: u.credits_left - 1 }), paid: true };
-  if (u.topup_left > 0) return { user: users.update(u.id, { topup_left: u.topup_left - 1 }), paid: true };
-  return { user: users.update(u.id, { free_left: Math.max(0, u.free_left - 1) }), paid: u.plan !== null };
+export function chargeAi(u: User): { user: User; paid: boolean; from: ChargedFrom } {
+  if (isTester(u)) return { user: u, paid: true, from: null };
+  if (u.plan !== null && u.credits_left > 0) return { user: users.update(u.id, { credits_left: u.credits_left - 1 }), paid: true, from: 'credits' };
+  if (u.topup_left > 0) return { user: users.update(u.id, { topup_left: u.topup_left - 1 }), paid: true, from: 'topup' };
+  return { user: users.update(u.id, { free_left: Math.max(0, u.free_left - 1) }), paid: u.plan !== null, from: u.free_left > 0 ? 'free' : null };
+}
+
+/** Which allowance a stencil came out of (`null`: nothing was taken). */
+export type ChargedFrom = 'credits' | 'topup' | 'free' | null;
+
+/** Gives one AI stencil back to where it came from. Never goes above a plan's monthly allowance. */
+export function refundAi(u: User, from: ChargedFrom): User {
+  if (from === 'credits') return users.update(u.id, { credits_left: Math.min(u.credits_total, u.credits_left + 1) });
+  if (from === 'topup') return users.update(u.id, { topup_left: u.topup_left + 1 });
+  if (from === 'free') return users.update(u.id, { free_left: u.free_left + 1 });
+  return u;
 }
 
 /** New subscription or a renewal: monthly allowance resets (no rollover). Top-ups are untouched. */
@@ -66,7 +77,10 @@ const testerAccount = (u: User) => ({
 const realAccount = (u: User) => ({
   userId: u.id,
   artistName: u.artist_name,
-  email: u.email ?? null,
+  /** The address they sign in with: their own, or the one Apple/Google gave us. */
+  email: u.email ?? u.identity_email ?? null,
+  /** False for guests, and for Apple/Google accounts that never set one. */
+  hasPassword: u.password_hash !== null,
   studio: u.studio,
   plan: u.plan,
   creditsLeft: u.plan ? u.credits_left + u.topup_left : 0,

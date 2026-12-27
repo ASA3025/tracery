@@ -1,9 +1,10 @@
 import { Hono, type Context } from 'hono';
+import { createMiddleware } from 'hono/factory';
 import { bodyLimit } from 'hono/body-limit';
 
 import { checkSecret, hashSecret, issueToken, newCode, normaliseEmail, PASSWORD_MIN, validEmail, verifyApple, verifyGoogle, verifyToken, type VerifiedIdentity } from './auth.js';
 import { config } from './config.js';
-import { canUseAi, chargeAi, isSubscribed, publicAccount, startPeriod, addTopUp } from './credits.js';
+import { canUseAi, chargeAi, isSubscribed, publicAccount, refundAi, startPeriod, addTopUp } from './credits.js';
 import { signupCodes, claimWaitlist, hasIdentity, library, newId, stencils, users, type User } from './db.js';
 import { drawStencil } from './engine/gemini.js';
 import { analyzePhoto, aiConfigured } from './engine/gemini.js';
@@ -16,7 +17,7 @@ import { mailConfigured, sendMail, type Mailer } from './mail.js';
 import { handleRevenueCatEvent, syncFromRevenueCat } from './revenuecat.js';
 import { storage, validLibraryId, validLibraryName } from './storage.js';
 
-type Env = { Variables: { user: User } };
+type Env = { Variables: { user: User; startedAt?: number } };
 
 export type AppDeps = { draw?: typeof drawStencil; analyze?: typeof analyzePhoto; mail?: Mailer; mailReady?: () => boolean };
 
@@ -286,6 +287,26 @@ export function createApp(deps: AppDeps = {}) {
     return c.json({ account: publicAccount(user) });
   });
 
+  /** Changing a password from Settings. Needs the current one, so a borrowed phone isn't enough. */
+  app.post('/v1/me/password', async (c) => {
+    const user = c.get('user');
+    if (!user.email || !user.password_hash) return c.json({ error: 'This account has no password. You sign in with Apple or Google.', code: 'no_password' }, 409);
+    const body = await c.req.json<{ current?: string; password?: string }>();
+    // Shares the sign-in limit, so this is no second way to guess.
+    if (tooManyTries(user.email)) return c.json({ error: 'Too many tries. Wait 15 minutes, or reset your password.' }, 429);
+    const problem = passwordProblem(body.password);
+    if (problem) return c.json({ error: problem }, 400);
+    if (!(await checkSecret(String(body.current ?? ''), user.password_hash))) {
+      failed(user.email);
+      // Not 401: the session is fine.
+      return c.json({ error: 'That isn’t your current password', code: 'wrong_password' }, 403);
+    }
+    // A reset code asked for earlier stops working too.
+    const updated = users.update(user.id, { password_hash: await hashSecret(body.password!), reset_code_hash: null, reset_expires: null });
+    failures.delete(user.email);
+    return c.json({ account: publicAccount(updated) });
+  });
+
   app.delete('/v1/me', async (c) => {
     const user = c.get('user');
     await storage.deleteUser(user.id);
@@ -408,7 +429,8 @@ export function createApp(deps: AppDeps = {}) {
    * Kept in memory for JOB_TTL; a server restart forgets them (the app then says it couldn't finish).
    */
   type JobResult = { status: 200 | 402 | 409 | 429 | 503; body: Record<string, unknown> };
-  type Job = { promise: Promise<JobResult>; result?: JobResult; at: number; cancelled?: boolean };
+  /** `undo` takes a finished stencil back: deletes it and returns what it cost. */
+  type Job = { promise: Promise<JobResult>; result?: JobResult; at: number; cancelled?: boolean; undo?: () => Promise<User> };
   const jobs = new Map<string, Job>();
   const CANCELLED: JobResult = { status: 409, body: { error: 'Cancelled. Nothing was charged.', code: 'cancelled' } };
   const JOB_TTL = 2 * 60 * 60_000;
@@ -428,15 +450,34 @@ export function createApp(deps: AppDeps = {}) {
   });
 
   /**
-   * The artist pressed Cancel. A stencil still being made is thrown away and not charged; one already
-   * finished stays (`cancelled: false`) and the app keeps it. Works before the upload has arrived too.
+   * The artist pressed Cancel, so they never saw the stencil: it's thrown away and costs nothing, even if
+   * it was finished here and still on its way over slow internet. Works before the upload has arrived too.
+   * Taking back finished ones is capped per day, because each has cost us a drawing; past the cap the
+   * stencil stays (`cancelled: false`) and the app puts it in the Library.
    */
-  app.delete('/v1/stencils/jobs/:requestId', (c) => {
+  const undone = new Map<string, number[]>();
+  const UNDO_PER_DAY = 10;
+  app.delete('/v1/stencils/jobs/:requestId', async (c) => {
     const requestId = c.req.param('requestId');
     if (!validRequestId(requestId)) return c.json({ error: 'Bad request id' }, 400);
     const key = jobKey(c.get('user').id, requestId);
     const job = jobs.get(key);
-    if (job?.result) return c.json({ cancelled: job.result.status !== 200 });
+    if (job?.result) {
+      if (job.result.status !== 200) return c.json({ cancelled: true });
+      const user = c.get('user');
+      const dayAgo = Date.now() - 24 * 60 * 60_000;
+      const today = (undone.get(user.id) ?? []).filter((t) => t > dayAgo);
+      const undo = job.undo;
+      if (!undo || today.length >= UNDO_PER_DAY) return c.json({ cancelled: false });
+      // Before anything waits, so pressing Cancel twice gives one stencil back, not two.
+      job.undo = undefined;
+      job.result = CANCELLED;
+      job.promise = Promise.resolve(CANCELLED);
+      undone.set(user.id, [...today, Date.now()]);
+      const refunded = await undo();
+      log('finished stencil cancelled, given back', { user: user.id });
+      return c.json({ cancelled: true, account: publicAccount(refunded) });
+    }
     if (job) job.cancelled = true;
     else {
       sweepJobs();
@@ -445,7 +486,13 @@ export function createApp(deps: AppDeps = {}) {
     return c.json({ cancelled: true });
   });
 
-  app.post('/v1/stencils', upload, async (c) => {
+  // Runs before the photo is read, so the log can tell a slow upload from a slow drawing.
+  const startClock = createMiddleware<Env>(async (c, next) => {
+    c.set('startedAt', Date.now());
+    await next();
+  });
+
+  app.post('/v1/stencils', startClock, upload, async (c) => {
     const read = await readPhoto(c);
     if (read instanceof Response) return read;
     const requestId = validRequestId(read.form.requestId) ? read.form.requestId : null;
@@ -458,17 +505,19 @@ export function createApp(deps: AppDeps = {}) {
     }
     sweepJobs();
     const job = { at: Date.now() } as Job;
+    const uploadMs = job.at - (c.get('startedAt') ?? job.at);
     // The result is stored in the same step as the charge, so a cancel never lands between the two.
-    job.promise = runStencilJob(c.get('user'), read, () => job.cancelled === true, (r) => { job.result = r; });
+    job.promise = runStencilJob(c.get('user'), read, () => job.cancelled === true, (r, undo) => { job.result = r; job.undo = undo; });
     if (key) {
       jobs.set(key, job);
-      void job.promise.then((r) => { job.result = r; }, () => { jobs.delete(key); });
+      void job.promise.then((r) => { job.result ??= r; }, () => { jobs.delete(key); });
     }
     const r = await job.promise;
+    log('stencil timing', { user: c.get('user').id, status: r.status, uploadMs, photoKb: Math.round(read.photo.length / 1024), drawMs: Date.now() - job.at });
     return c.json(r.body, r.status);
   });
 
-  async function runStencilJob(startUser: User, read: { photo: Buffer; form: Record<string, string | File> }, cancelled: () => boolean, onCharged: (r: JobResult) => void): Promise<JobResult> {
+  async function runStencilJob(startUser: User, read: { photo: Buffer; form: Record<string, string | File> }, cancelled: () => boolean, onCharged: (r: JobResult, undo: () => Promise<User>) => void): Promise<JobResult> {
     let user = startUser;
     const now = Date.now();
     const hits = (recent.get(user.id) ?? []).filter((t) => now - t < 60_000);
@@ -535,7 +584,14 @@ export function createApp(deps: AppDeps = {}) {
         account: publicAccount(user),
       },
     };
-    onCharged(done);
+    onCharged(done, async () => {
+      // The account may have moved on (or merged into another) since, so work from today's row.
+      const owner = users.get(stencils.get(id)?.user_id ?? user.id) ?? user;
+      const refunded = refundAi(owner, charge.from);
+      stencils.remove(id);
+      await storage.remove(owner.id, id);
+      return refunded;
+    });
     return done;
   }
 
