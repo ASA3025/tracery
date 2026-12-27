@@ -2,6 +2,7 @@ import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { prepareStencil } from '@/lib/decoded';
 import { useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 import type { Stencil } from '@/lib/types';
@@ -20,7 +21,7 @@ export function StencilTile({ s }: { s: Stencil }) {
   const units = useStore((st) => st.settings.units);
   const size = units === 'cm' ? `${s.widthCm.toFixed(0)} cm` : `${(s.widthCm / 2.54).toFixed(1)} in`;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={s.name} onPress={() => router.push(`/stencil/${s.id}`)} style={styles.tile}>
+    <Pressable accessibilityRole="button" accessibilityLabel={s.name} onPressIn={() => void prepareStencil(s)} onPress={() => router.push(`/stencil/${s.id}`)} style={styles.tile}>
       <View style={styles.thumb}>
         <Image source={{ uri: s.cleanUri ?? s.previewUri }} tintColor={colors.line} contentFit="contain" style={StyleSheet.absoluteFill} />
         {!s.unlocked ? <Text style={styles.badge}>Preview</Text> : null}

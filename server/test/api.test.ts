@@ -504,7 +504,7 @@ test('stencil jobs: the same request id is made and charged once, and can be col
   assert.equal(theirs.status, 404);
 });
 
-test('cancelling a stencil: nothing charged or saved, before or during the drawing; a finished one stays', async () => {
+test('cancelling a stencil: nothing charged or saved, before, during or after the drawing', async () => {
   let release = () => {};
   let started = () => {};
   const drawing = new Promise<void>((r) => { started = r; });
@@ -541,9 +541,24 @@ test('cancelling a stencil: nothing charged or saved, before or during the drawi
   assert.equal(aiCalls, 0);
 
   assert.equal((await send(app, 'req_too_late')).status, 200);
-  assert.equal(await cancel(app, 'req_too_late'), false);
-  assert.equal((await send(app, 'req_too_late')).status, 200);
   assert.equal(await freeLeft(), 2);
+  // Finished, but it never reached the phone: given back once, however often Cancel is pressed.
+  assert.deepEqual(await Promise.all([cancel(app, 'req_too_late'), cancel(app, 'req_too_late')]), [true, true]);
+  assert.equal((await send(app, 'req_too_late')).status, 409);
+  assert.equal(await freeLeft(), 3);
+
+  // On a plan it goes back to the monthly allowance, and taking finished ones back is capped per day.
+  await post('/v1/dev/grant', token, { plan: 'starter' });
+  const creditsLeft = async () => ((await (await app.request('/v1/me', { headers })).json()) as any).account.creditsLeft;
+  const full = await creditsLeft();
+  for (let i = 0; i < 9; i++) {
+    assert.equal((await send(app, `req_undo_${i}00`)).status, 200);
+    assert.equal(await cancel(app, `req_undo_${i}00`), true);
+  }
+  assert.equal(await creditsLeft(), full);
+  assert.equal((await send(app, 'req_over_cap')).status, 200);
+  assert.equal(await cancel(app, 'req_over_cap'), false);
+  assert.equal(await creditsLeft(), full - 1);
 });
 
 test('guest previews follow the artist into an account they already have', async () => {

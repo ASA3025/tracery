@@ -112,6 +112,8 @@ export type PhotoAnalysis = { subject: string | null; category: Category; portra
 /** An AI stencil the app has asked the server for and not yet received. */
 export type PendingJob = {
   requestId: string;
+  /** The artist pressed Cancel, but the server hasn't confirmed it yet (no connection). */
+  cancelled?: boolean;
   startedAt: number;
   opts: {
     /** A copy of the photo kept until the stencil arrives. */
