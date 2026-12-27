@@ -205,7 +205,7 @@ test('email sign-up upgrades the guest account; sign-in finds it again', async (
 test('password reset by emailed code', async () => {
   await postJson('/v1/auth/email/signup', { email: 'r@example.com', password: 'first-password' });
   assert.equal((await postJson('/v1/auth/email/forgot', { email: 'nobody@example.com' })).status, 200);
-  assert.equal(sent.length, 0);
+  assert.match(sent.shift()!.text, /couldn’t find an account/);
   assert.equal((await postJson('/v1/auth/email/forgot', { email: 'r@example.com' })).status, 200);
   const code = /(\d{6})/.exec(sent[0]!.text)![1]!;
   const bad = await postJson('/v1/auth/email/reset', { email: 'r@example.com', code: code === '000000' ? '111111' : '000000', password: 'second-password' });
@@ -215,6 +215,42 @@ test('password reset by emailed code', async () => {
   assert.equal((await postJson('/v1/auth/email/reset', { email: 'r@example.com', code, password: 'third-password' })).status, 401);
   assert.equal((await postJson('/v1/auth/email/login', { email: 'r@example.com', password: 'first-password' })).status, 401);
   assert.equal((await postJson('/v1/auth/email/login', { email: 'r@example.com', password: 'second-password' })).status, 200);
+});
+
+test('forgot password on a Google or Apple account sets a first password for that same account', async () => {
+  const { users } = await import('../src/db.js');
+  for (const [email, sub, name] of [['goog@example.com', { google_sub: 'g-1' }, 'Google'], ['app@example.com', { apple_sub: 'a-1' }, 'Apple']] as const) {
+    const u = users.update(users.create(sub).id, { identity_email: email });
+    assert.equal((await postJson('/v1/auth/email/forgot', { email })).status, 200);
+    const mail = sent.pop()!;
+    assert.equal(mail.to, email);
+    assert.match(mail.text, new RegExp(`signs in with ${name}`));
+    const code = /(\d{6})/.exec(mail.text)![1]!;
+    assert.equal((await postJson('/v1/auth/email/reset', { email, code: 'nope', password: 'my-password' })).status, 401);
+    assert.equal(users.get(u.id)!.email, null, 'a wrong code changes nothing');
+    assert.equal((await postJson('/v1/auth/email/reset', { email, code, password: 'my-password' })).status, 200);
+    const login = await postJson('/v1/auth/email/login', { email, password: 'my-password' });
+    assert.equal(((await login.json()) as any).account.userId, u.id);
+    assert.equal((users.get(u.id)! as any)[Object.keys(sub)[0]!], Object.values(sub)[0], 'still opens with the provider');
+  }
+});
+
+test('with both an Apple and a Google account on one address, the paid one gets the password', async () => {
+  const { users } = await import('../src/db.js');
+  const paid = users.update(users.create({ google_sub: 'g-3' }).id, { identity_email: 'two@example.com', plan: 'pro' });
+  users.update(users.create({ apple_sub: 'a-3' }).id, { identity_email: 'two@example.com' });
+  assert.equal(users.byIdentityEmail('two@example.com')!.id, paid.id);
+});
+
+test('an email account wins over a Google account with the same address', async () => {
+  const { users } = await import('../src/db.js');
+  const g = users.update(users.create({ google_sub: 'g-2' }).id, { identity_email: 'both@example.com' });
+  await postJson('/v1/auth/email/signup', { email: 'both@example.com', password: 'first-password' });
+  await postJson('/v1/auth/email/forgot', { email: 'both@example.com' });
+  const code = /(\d{6})/.exec(sent[0]!.text)![1]!;
+  const ok = await postJson('/v1/auth/email/reset', { email: 'both@example.com', code, password: 'second-password' });
+  assert.notEqual(((await ok.json()) as any).account.userId, g.id);
+  assert.equal(users.get(g.id)!.password_hash, null);
 });
 
 test('sign-up by emailed code: no account until the right code comes back, once', async () => {
@@ -274,7 +310,7 @@ test('reset codes are limited per email, whether or not it has an account', asyn
     for (let i = 0; i < 3; i++) assert.equal((await postJson('/v1/auth/email/forgot', { email })).status, 200);
     assert.equal((await postJson('/v1/auth/email/forgot', { email })).status, 429);
   }
-  assert.equal(sent.length, 3);
+  assert.equal(sent.length, 6);
 });
 
 test('too many wrong passwords are slowed down', async () => {
