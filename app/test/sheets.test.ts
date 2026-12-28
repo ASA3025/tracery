@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { alignmentMarks, layoutSheets, printable, sheetsHtml } from '../src/lib/sheets.ts';
+import { alignmentMarks, layoutSheets, partOfPicture, printable, sheetsHtml, WHOLE } from '../src/lib/sheets.ts';
 import { bendMesh, bendPoint, coverChange, flatBend, GRID, radiusAlong, wrapAt, wrapPoint } from '../src/lib/warp.ts';
 
 const A4 = { name: 'A4', widthCm: 21, heightCm: 29.7 };
@@ -187,4 +187,16 @@ test('the clean preview shows the whole photo with the design on the same bit of
   assert.ok(Math.abs(corner.x) < 1e-9);
   assert.ok(Math.abs(corner.y - (350 - 1500 * contain)) < 1e-9);
   assert.ok(Math.abs(k - contain / cover) < 1e-9);
+});
+
+test('only the drawn part of the picture is printed, in the right place when mirrored', () => {
+  const near = (a: object, b: object) => assert.deepEqual(Object.values(a).map((v) => +v.toFixed(6)), Object.values(b));
+  // Lines cover 0.1–0.7 across and 0.2–0.9 down: the border is wider on the right.
+  const drawn = { x: 0.1, y: 0.2, w: 0.6, h: 0.7 };
+  near(partOfPicture(drawn, WHOLE), drawn);
+  near(partOfPicture(drawn, WHOLE, true), drawn);
+  // The left half of a mirrored print comes from the right half of the design, never from the border.
+  const left = { x: 0, y: 0, w: 0.5, h: 1 };
+  near(partOfPicture(drawn, left), { x: 0.1, y: 0.2, w: 0.3, h: 0.7 });
+  near(partOfPicture(drawn, left, true), { x: 0.4, y: 0.2, w: 0.3, h: 0.7 });
 });
