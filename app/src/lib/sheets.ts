@@ -6,6 +6,16 @@
 
 export type SheetPaper = { name: string; widthCm: number; heightCm: number };
 
+/** Part of a picture, in 0–1 units. */
+export type Part = { x: number; y: number; w: number; h: number };
+export const WHOLE: Part = { x: 0, y: 0, w: 1, h: 1 };
+
+/** Where a part of the drawn area sits in the whole picture, flipped left to right if mirrored. */
+export function partOfPicture(drawn: Part, part: Part, mirror = false): Part {
+  const x = mirror ? 1 - part.x - part.w : part.x;
+  return { x: drawn.x + x * drawn.w, y: drawn.y + part.y * drawn.h, w: part.w * drawn.w, h: part.h * drawn.h };
+}
+
 /** White space kept round the edge of every sheet (most printers can't print to the edge). */
 export const MARGIN_CM = 1;
 /** Strip printed on both neighbouring sheets so they can be lined up. */

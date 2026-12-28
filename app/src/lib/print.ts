@@ -6,8 +6,8 @@ import { File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 
-import { encode, loadImage, renderStencil, type Background } from './render';
-import { layoutSheets, MARGIN_CM, printable, sheetsHtml, type SheetPaper } from './sheets';
+import { drawnPart, encode, loadImage, renderStencil, type Background } from './render';
+import { layoutSheets, MARGIN_CM, printable, sheetsHtml, type Part, type SheetPaper } from './sheets';
 import type { ExportFormat, Ink, Paper, Printer, Resolution, Stencil, Units } from './types';
 
 /** Paper sizes in cm. Thermal transfer paper is US Letter sized. */
@@ -33,10 +33,16 @@ export const sheetPaper = (paper: Paper): SheetPaper => ({ name: paper, widthCm:
 export const formatLength = (cm: number, units: Units) =>
   units === 'cm' ? `${cm.toFixed(1)} cm` : `${(cm / 2.54).toFixed(2)} in`;
 
-export const heightFor = (s: Stencil, widthCm: number) => (widthCm * s.pixelHeight) / s.pixelWidth;
+/** The design's shape, in stencil pixels. */
+export type Art = Pick<Stencil, 'pixelWidth' | 'pixelHeight'>;
+
+/** The design without the clear border round it: this is what gets printed at the chosen width. */
+export const artOf = (s: Art, drawn: Part): Art => ({ pixelWidth: s.pixelWidth * drawn.w, pixelHeight: s.pixelHeight * drawn.h });
+
+export const heightFor = (s: Art, widthCm: number) => (widthCm * s.pixelHeight) / s.pixelWidth;
 
 /** Largest width that fits on one sheet. */
-export function oneSheetWidthCm(s: Stencil, paper: Paper) {
+export function oneSheetWidthCm(s: Art, paper: Paper) {
   const { w, h } = printable(sheetPaper(paper));
   return Math.max(1, Math.min(w, (h * s.pixelWidth) / s.pixelHeight));
 }
@@ -44,12 +50,13 @@ export function oneSheetWidthCm(s: Stencil, paper: Paper) {
 /** Biggest piece we let artists print: a full back, split across sheets. */
 export const MAX_WIDTH_CM = 80;
 
-export const sheetsFor = (s: Stencil, widthCm: number, paper: Paper) => layoutSheets(widthCm, heightFor(s, widthCm), sheetPaper(paper));
+export const sheetsFor = (s: Art, widthCm: number, paper: Paper) => layoutSheets(widthCm, heightFor(s, widthCm), sheetPaper(paper));
 
 /** Thermal printers can only print black, whatever ink is chosen for the screen. */
 export const printInk = (ink: Ink, printer: Printer): Ink => (printer === 'thermal' ? 'black' : ink);
 
 export type ExportOptions = {
+  /** Width of the design itself, edge line to edge line. */
   widthCm: number;
   paper: Paper;
   mirror: boolean;
@@ -66,7 +73,8 @@ const slug = (s: Stencil) => s.name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/
 async function pagesHtml(s: Stencil, o: ExportOptions) {
   const img = await loadImage(fileFor(s));
   const paper = sheetPaper(o.paper);
-  const artH = heightFor(s, o.widthCm);
+  const drawn = drawnPart(img);
+  const artH = heightFor(artOf(s, drawn), o.widthCm);
   const pxPerCm = Math.min(DPI / 2.54, MAX_PX / Math.max(o.widthCm, artH));
   const ink = printInk(o.ink, o.printer);
   return sheetsHtml({
@@ -80,7 +88,7 @@ async function pagesHtml(s: Stencil, o: ExportOptions) {
         img,
         t.w * pxPerCm,
         t.h * pxPerCm,
-        { ink, mirror: o.mirror, thicken: o.thicken, crop: { x: t.x / o.widthCm, y: t.y / artH, w: t.w / o.widthCm, h: t.h / artH } },
+        { ink, mirror: o.mirror, thicken: o.thicken, drawn, crop: { x: t.x / o.widthCm, y: t.y / artH, w: t.w / o.widthCm, h: t.h / artH } },
         'white',
       );
       return `data:image/png;base64,${encode(tile, 'png')}`;
@@ -100,7 +108,7 @@ async function share(uri: string, format: ExportFormat) {
 }
 
 /** Pixel size of an image export. */
-export function exportPixels(s: Stencil, o: Pick<ExportOptions, 'widthCm' | 'resolution'>) {
+export function exportPixels(s: Art, o: Pick<ExportOptions, 'widthCm' | 'resolution'>) {
   const aspect = s.pixelHeight / s.pixelWidth;
   if (o.resolution === '4k') {
     return aspect >= 1 ? { w: Math.round(4096 / aspect), h: 4096 } : { w: 4096, h: Math.round(4096 * aspect) };
@@ -120,11 +128,12 @@ export async function exportStencil(s: Stencil, format: ExportFormat, o: ExportO
     return share(named.uri, 'pdf');
   }
   const img = await loadImage(fileFor(s));
-  const { w, h } = exportPixels(s, o);
+  const drawn = drawnPart(img);
+  const { w, h } = exportPixels(artOf(s, drawn), o);
   // Tablet PNGs keep a transparent background so they can be layered; JPG has no transparency.
   const background: Background = format === 'png' && o.printer === 'tablet' ? 'transparent' : 'white';
   const scale = w / ((o.widthCm / 2.54) * DPI);
-  const out = renderStencil(img, w, h, { ink: printInk(o.ink, o.printer), mirror: o.mirror, thicken: (o.thicken ?? 0) * scale }, background);
+  const out = renderStencil(img, w, h, { ink: printInk(o.ink, o.printer), mirror: o.mirror, thicken: (o.thicken ?? 0) * scale, drawn }, background);
   const name = o.resolution === '4k' ? `${slug(s)}-4k.${format}` : `${slug(s)}-${Math.round(o.widthCm * 10)}mm.${format}`;
   const file = new File(Paths.cache, name);
   if (file.exists) file.delete();

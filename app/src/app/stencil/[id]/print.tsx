@@ -1,18 +1,20 @@
 import { Image } from 'expo-image';
 import { Redirect, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Card, Chip, Pill, Screen, Segmented, T, Toggle, TopBar, useScreenError } from '@/components/ui';
 import {
-  exportPixels, exportStencil, formatLength, heightFor, MARGIN_CM, MAX_WIDTH_CM, oneSheetWidthCm, PAPER_CM, PRINTERS, printInk,
+  artOf, exportPixels, exportStencil, formatLength, heightFor, MARGIN_CM, MAX_WIDTH_CM, oneSheetWidthCm, PAPER_CM, PRINTERS, printInk,
   printStencil, sheetsFor, type ExportOptions,
 } from '@/lib/print';
 import { errorText } from '@/lib/errors';
-import { INKS } from '@/lib/render';
+import { drawnPart, INKS } from '@/lib/render';
+import { partOfPicture, WHOLE } from '@/lib/sheets';
 import { useStencil, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 import type { ExportFormat, Ink, Paper, Printer, Units } from '@/lib/types';
+import { useLocalImage } from '@/lib/useLocalImage';
 import { LengthStepper } from '@/components/LengthStepper';
 
 const STAGE_W = 300;
@@ -37,13 +39,16 @@ export default function PrintScreen() {
   const [fourK, setFourK] = useState(false);
   // While − or + is held: shown straight away, saved (and backed up) once on release.
   const [liveCm, setLiveCm] = useState<number | null>(null);
+  const picture = useLocalImage(s ? (s.cleanUri ?? s.previewUri) : null);
+  const drawn = useMemo(() => (picture ? drawnPart(picture) : WHOLE), [picture]);
   if (!s) return <Redirect href="/(tabs)" />;
 
   const { units, paper, printer, ink } = settings;
   const width = Math.min(Math.max(MIN_WIDTH_CM, liveCm ?? s.widthCm), MAX_WIDTH_CM);
-  const height = heightFor(s, width);
-  const oneSheet = oneSheetWidthCm(s, paper);
-  const layout = sheetsFor(s, width, paper);
+  const art = artOf(s, drawn);
+  const height = heightFor(art, width);
+  const oneSheet = oneSheetWidthCm(art, paper);
+  const layout = sheetsFor(art, width, paper);
   const sheets = layout.tiles.length;
   const setWidth = (cm: number) => {
     setLiveCm(null);
@@ -52,7 +57,9 @@ export default function PrintScreen() {
   const shownInk = printInk(ink, printer);
 
   const opts: ExportOptions = { widthCm: width, paper, mirror, ink, printer, resolution: fourK && format !== 'pdf' ? '4k' : 'standard' };
-  const px = exportPixels(s, opts);
+  const px = exportPixels(art, opts);
+  // The whole picture is laid out so that its drawn part fills the chosen size.
+  const shown = partOfPicture(drawn, WHOLE, mirror);
 
   // Sheet preview: every sheet at the same scale, the artwork laid across them.
   const [pw, ph] = PAPER_CM[paper];
@@ -115,7 +122,7 @@ export default function PrintScreen() {
                         source={{ uri: s.cleanUri ?? s.previewUri }}
                         tintColor={INKS[shownInk].hex}
                         contentFit="fill"
-                        style={{ position: 'absolute', left: -t.x * perCm, top: -t.y * perCm, width: width * perCm, height: height * perCm, transform: mirror ? [{ scaleX: -1 }] : [] }}
+                        style={{ position: 'absolute', left: (-t.x - (shown.x * width) / shown.w) * perCm, top: (-t.y - (shown.y * height) / shown.h) * perCm, width: (width / shown.w) * perCm, height: (height / shown.h) * perCm, transform: mirror ? [{ scaleX: -1 }] : [] }}
                       />
                     </View>
                     {sheets > 1 ? <Text style={styles.sheetLabel}>{t.label}</Text> : null}

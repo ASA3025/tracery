@@ -141,7 +141,7 @@ function Source({ icon, title, subtitle, onPress, big }: { icon: IconName; title
       <View style={[styles.sourceIcon, big && { backgroundColor: colors.accent }]}>
         <Icon name={icon} color={big ? colors.accentInk : colors.bone} />
       </View>
-      <View>
+      <View style={{ flexShrink: 1 }}>
         <Text style={styles.sourceTitle}>{title}</Text>
         {subtitle ? <Text style={styles.sourceSub}>{subtitle}</Text> : null}
       </View>

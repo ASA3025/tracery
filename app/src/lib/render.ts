@@ -3,9 +3,11 @@
  * upscaling (4K), line thickening, and baking a body bend into the file.
  * Stencil files are black lines on transparent; everything here keeps that.
  */
-import { BlendMode, ImageFormat, Skia, TileMode, VertexMode, FilterMode, MipmapMode, type SkImage, type SkCanvas } from '@shopify/react-native-skia';
+import { AlphaType, BlendMode, ColorType, ImageFormat, Skia, TileMode, VertexMode, FilterMode, MipmapMode, type SkImage, type SkCanvas } from '@shopify/react-native-skia';
 
 import { readBase64 } from './files';
+import { alphaBounds } from './lettering';
+import { partOfPicture, WHOLE, type Part } from './sheets';
 import type { Ink } from './types';
 import { bendMesh, limbRadius, type Bend, type Wrap } from './warp';
 
@@ -22,13 +24,27 @@ export async function loadImage(uri: string): Promise<SkImage> {
   return img;
 }
 
+/**
+ * The part of the picture the lines cover. Stencil files keep a clear border so lines never touch the
+ * edge; the size an artist sets is the size of the design, so printing leaves that border out.
+ */
+export function drawnPart(img: SkImage): Part {
+  const width = img.width();
+  const height = img.height();
+  const px = img.readPixels(0, 0, { width, height, colorType: ColorType.RGBA_8888, alphaType: AlphaType.Unpremul });
+  const b = px instanceof Uint8Array ? alphaBounds(px, width, height) : null;
+  return b ? { x: b.x / width, y: b.y / height, w: b.width / width, h: b.height / height } : WHOLE;
+}
+
 export type DrawOptions = {
   ink: Ink;
   mirror?: boolean;
   /** Line thickness change in output pixels: positive thickens, negative thins. */
   thicken?: number;
-  /** Part of the stencil to draw, in 0–1 units (for one sheet of a split print). */
-  crop?: { x: number; y: number; w: number; h: number };
+  /** The drawn part of the picture (see drawnPart). Left out: the whole picture. */
+  drawn?: Part;
+  /** Part of that to draw (for one sheet of a split print). */
+  crop?: Part;
 };
 
 /**
@@ -48,10 +64,9 @@ function inkPaint(o: DrawOptions, upscaling: boolean) {
 
 /** Draws the stencil into a w×h box on `canvas`. */
 export function drawStencil(canvas: SkCanvas, img: SkImage, w: number, h: number, o: DrawOptions) {
-  const c = o.crop ?? { x: 0, y: 0, w: 1, h: 1 };
   // When mirrored, the crop is taken from the mirrored image so split sheets stay in order.
-  const cx = o.mirror ? 1 - c.x - c.w : c.x;
-  const src = Skia.XYWHRect(cx * img.width(), c.y * img.height(), c.w * img.width(), c.h * img.height());
+  const c = partOfPicture(o.drawn ?? WHOLE, o.crop ?? WHOLE, o.mirror);
+  const src = Skia.XYWHRect(c.x * img.width(), c.y * img.height(), c.w * img.width(), c.h * img.height());
   const upscaling = w > src.width * 1.05;
   canvas.save();
   canvas.saveLayer(inkPaint(o, upscaling));

@@ -140,17 +140,22 @@ export const letteringLines = (text: string) =>
 
 /** Tight crop round the non-transparent pixels of an RGBA buffer. */
 export function alphaBounds(px: Uint8Array, width: number, height: number): Box | null {
-  let x0 = width, y0 = height, x1 = -1, y1 = -1;
-  for (let y = 0; y < height; y++) {
-    const row = y * width * 4;
-    for (let x = 0; x < width; x++) {
-      if (px[row + x * 4 + 3] > 8) {
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        y1 = y;
-      }
-    }
-  }
-  return x1 < 0 ? null : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+  const drawn = (x: number, y: number) => px[(y * width + x) * 4 + 3] > 8;
+  const rowDrawn = (y: number) => {
+    for (let x = 0; x < width; x++) if (drawn(x, y)) return true;
+    return false;
+  };
+  // Working inwards from each edge only reads the empty border, not the whole (large) picture.
+  let y0 = 0, y1 = height - 1;
+  while (y0 < height && !rowDrawn(y0)) y0++;
+  if (y0 === height) return null;
+  while (!rowDrawn(y1)) y1--;
+  const colDrawn = (x: number) => {
+    for (let y = y0; y <= y1; y++) if (drawn(x, y)) return true;
+    return false;
+  };
+  let x0 = 0, x1 = width - 1;
+  while (!colDrawn(x0)) x0++;
+  while (!colDrawn(x1)) x1--;
+  return { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
 }

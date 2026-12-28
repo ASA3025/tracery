@@ -21,7 +21,7 @@ import { errorText } from '@/lib/errors';
 import { copyInto, writeBase64 } from '@/lib/files';
 import { newId } from '@/lib/id';
 import { formatLength } from '@/lib/print';
-import { bakeBend, drawBent, encode, INKS, loadImage } from '@/lib/render';
+import { bakeBend, drawBent, drawnPart, encode, INKS, loadImage } from '@/lib/render';
 import { preparePhoto } from '@/lib/stencils';
 import { useStencil, useStore } from '@/lib/store';
 import { useLocalImage } from '@/lib/useLocalImage';
@@ -43,6 +43,7 @@ export default function SkinPreview() {
   const addStencil = useStore((st) => st.addStencil);
   const art = useLocalImage(s ? (s.cleanUri ?? s.previewUri) : null);
   const photo = useLocalImage(s?.skinPhotoUri ?? null);
+  const drawnW = useMemo(() => (art ? drawnPart(art).w : 1), [art]);
 
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<Mode>('place');
@@ -199,7 +200,8 @@ export default function SkinPreview() {
 
   // ---------- size from the ruler ----------
   const pxPerCm = ruler ? dist(ruler[0], ruler[1]) / rulerCm : 0;
-  const realWidthCm = pxPerCm > 0 ? (baseW * p.scale) / pxPerCm : null;
+  // The design's own width, as on the print screen: the clear border round it doesn't count.
+  const realWidthCm = pxPerCm > 0 ? (baseW * p.scale * drawnW) / pxPerCm : null;
 
   const pickPhoto = async (camera: boolean) => {
     if (camera) {
@@ -249,7 +251,9 @@ export default function SkinPreview() {
       const out = bakeBend(src, bend);
       const nid = newId();
       const uri = writeBase64(nid, 'clean.png', out.png);
-      const width = realWidthCm ?? s.widthCm;
+      // Same scale on skin as before the bend, measured across the bent design.
+      const cmPerPx = (realWidthCm ?? s.widthCm) / (drawnPart(src).w * src.width());
+      const bentPx = drawnPart(await loadImage(uri)).w * out.width;
       addStencil({
         ...s,
         id: nid,
@@ -260,7 +264,7 @@ export default function SkinPreview() {
         cleanUri: uri,
         pixelWidth: out.width,
         pixelHeight: out.height,
-        widthCm: Math.round(((width * out.width) / src.width()) * 10) / 10,
+        widthCm: Math.round(cmPerPx * bentPx * 10) / 10,
         bentFrom: s.id,
         skinPhotoUri: undefined,
       });
