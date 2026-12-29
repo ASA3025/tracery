@@ -140,6 +140,34 @@ test('Shaded fills solid areas with clean parallel lines that follow the strokes
   assert.ok(inkRows > 15 && inkRows < 70, `ink rows ${inkRows}`);
 });
 
+test('Shaded opens black gaps in hair with strands that curve with the hair, not a straight-ruled block', () => {
+  // Hair strokes on circles around the top-left corner, with a black gap (40 px wide) between two locks.
+  const w = 800;
+  const data = new Uint8Array(w * w);
+  const inGap = (r: number) => r > 480 && r < 520;
+  for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
+    const r = Math.hypot(x, y);
+    if (r > 300 && r < 700 && (inGap(r) || r % 12 < 6)) data[y * w + x] = 1;
+  }
+  const { mask } = openSolidAreas({ data, width: w, height: w }, 'shaded');
+  let ink = 0, all = 0, along = 0, across = 0;
+  for (let y = 60; y < w; y++) for (let x = 60; x < w; x++) {
+    const r = Math.hypot(x, y);
+    if (r <= 484 || r >= 516) continue;
+    const at = (d: number, dx: number, dy: number) => mask.data[Math.round(y + dy * d) * w + Math.round(x + dx * d)];
+    const v = mask.data[y * w + x];
+    all++;
+    ink += v;
+    // Colour changes 5 px further along the hair, and 5 px across it.
+    if (at(5, -y / r, x / r) !== v) along++;
+    if (at(5, x / r, y / r) !== v) across++;
+  }
+  assert.ok(ink / all > 0.4 && ink / all < 0.85, `reads as dark hair, neither solid nor a white patch: ${ink / all}`);
+  assert.ok(across > 4 * along, `strands run along the hair: ${along} changes along, ${across} across`);
+  // Outside the gap the drawing is untouched.
+  for (let i = 0; i < data.length; i++) if (!inGap(Math.hypot(i % w, (i / w) | 0)) && data[i] !== mask.data[i]) assert.fail('strokes changed outside the gap');
+});
+
 test('crowded cross-hatching (black with white pinholes) counts as solid; real gaps stay open', () => {
   const w = 200;
   const data = new Uint8Array(w * w).fill(1);
