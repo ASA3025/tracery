@@ -3,6 +3,7 @@
  * Fine for launch on a single small server with a persistent volume;
  * swap for Postgres when there are several server instances.
  */
+import { createHmac } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -114,6 +115,13 @@ export function getDb(): DatabaseSync {
       id TEXT PRIMARY KEY,
       received_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS trial_phones (
+      install_id TEXT PRIMARY KEY
+    );
+    CREATE TABLE IF NOT EXISTS trial_people (
+      key TEXT PRIMARY KEY,
+      free_left INTEGER NOT NULL
+    );
   `);
   migrate(db);
   return db;
@@ -136,6 +144,8 @@ export function migrate(db: DatabaseSync) {
     db.exec(`UPDATE users SET trial_withheld = 1 WHERE ${neverHadTrial} AND NOT ${signedUp}`);
   }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email)');
+  // Phones from before they were remembered.
+  db.exec('INSERT OR IGNORE INTO trial_phones (install_id) SELECT install_id FROM users WHERE install_id IS NOT NULL');
 }
 
 /** For tests: start from an empty database. */
@@ -166,6 +176,7 @@ export const users = {
     getDb()
       .prepare('INSERT INTO users (id, install_id, apple_sub, google_sub, artist_name, free_left) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, fields.install_id ?? null, fields.apple_sub ?? null, fields.google_sub ?? null, fields.artist_name ?? null, config.freeAiStencils);
+    if (fields.install_id) trials.rememberPhone(fields.install_id);
     return users.get(id)!;
   },
   update(id: string, fields: Partial<Omit<User, 'id' | 'created_at'>>): User {
@@ -178,6 +189,8 @@ export const users = {
   },
   delete: (id: string) => {
     const d = getDb();
+    const user = users.get(id);
+    if (user) trials.rememberPerson(user);
     d.prepare('DELETE FROM library WHERE user_id = ?').run(id);
     d.prepare('DELETE FROM library_collections WHERE user_id = ?').run(id);
     d.prepare('DELETE FROM users WHERE id = ?').run(id);
@@ -188,6 +201,44 @@ export const users = {
 
 /** Has the artist signed in with Apple, Google or email (not just a guest on one phone)? */
 export const hasIdentity = (u: User) => Boolean(u.apple_sub || u.google_sub || u.email);
+
+/** The ways one person can be recognised if they sign up again. */
+export type Identities = Partial<Pick<User, 'email' | 'identity_email' | 'apple_sub' | 'google_sub'>>;
+
+/** Scrambled with our secret, so a deleted account leaves no readable email or id behind. */
+const personKeys = (who: Identities) =>
+  [
+    ...new Set([who.email, who.identity_email].filter(Boolean).map((email) => `email:${email}`)),
+    who.apple_sub && `apple:${who.apple_sub}`,
+    who.google_sub && `google:${who.google_sub}`,
+  ]
+    .filter((v): v is string => Boolean(v))
+    .map((v) => createHmac('sha256', config.sessionSecret).update(`trial:${v}`).digest('hex'));
+
+/**
+ * Who already had the free stencils. Outlives accounts, so deleting one and starting again on the
+ * same phone, or with the same email, Apple or Google account, doesn't refill them.
+ */
+export const trials = {
+  phoneHadOne: (installId: string) => getDb().prepare('SELECT 1 FROM trial_phones WHERE install_id = ?').get(installId) !== undefined,
+  rememberPhone: (installId: string) => {
+    getDb().prepare('INSERT OR IGNORE INTO trial_phones (install_id) VALUES (?)').run(installId);
+  },
+  /** On deleting an account: keeps what was left of its trial (a waitlist bonus isn't part of it). */
+  rememberPerson(user: User) {
+    const left = Math.min(user.free_left, config.freeAiStencils);
+    const save = getDb().prepare(
+      'INSERT INTO trial_people (key, free_left) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET free_left = MIN(free_left, excluded.free_left)',
+    );
+    for (const key of personKeys(user)) save.run(key, left);
+  },
+  /** Free stencils a new account starts with: the full trial, or what was left when they deleted their last one. */
+  forNewAccount(who: Identities): number {
+    const find = getDb().prepare('SELECT free_left FROM trial_people WHERE key = ?');
+    const left = personKeys(who).map((key) => (find.get(key) as { free_left: number } | undefined)?.free_left ?? config.freeAiStencils);
+    return Math.min(config.freeAiStencils, ...left);
+  },
+};
 
 export type LibraryRow = { id: string; meta: string; files: string; deleted: number; updated_at: number };
 

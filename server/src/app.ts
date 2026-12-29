@@ -5,7 +5,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { checkSecret, hashSecret, issueToken, newCode, normaliseEmail, PASSWORD_MIN, validEmail, verifyApple, verifyGoogle, verifyToken, type VerifiedIdentity } from './auth.js';
 import { config } from './config.js';
 import { canUseAi, chargeAi, isSubscribed, publicAccount, refundAi, startPeriod, addTopUp } from './credits.js';
-import { signupCodes, claimWaitlist, hasIdentity, library, newId, stencils, users, type User } from './db.js';
+import { signupCodes, claimWaitlist, hasIdentity, library, newId, stencils, trials, users, type Identities, type User } from './db.js';
 import { drawStencil } from './engine/gemini.js';
 import { analyzePhoto, aiConfigured } from './engine/gemini.js';
 import { makeStencilImage, normalisePhoto } from './engine/index.js';
@@ -52,9 +52,15 @@ export function createApp(deps: AppDeps = {}) {
     // phone's free trial was already used. Signing up from there gives the new account its own.
     if (user && hasIdentity(user) && !resume) {
       users.detachInstall(user.id);
-      user = users.update(users.create({ install_id: installId }).id, { free_left: 0, trial_withheld: 1 });
+      user = undefined;
     }
-    return session(c, user ?? users.create({ install_id: installId }));
+    if (!user) {
+      // Also none after deleting an account or guest here: a phone gets one trial, ever.
+      const hadTrial = trials.phoneHadOne(installId);
+      user = users.create({ install_id: installId });
+      if (hadTrial) user = users.update(user.id, { free_left: 0, trial_withheld: 1 });
+    }
+    return session(c, user);
   });
 
   app.post('/v1/auth/apple', async (c) => {
@@ -65,7 +71,7 @@ export function createApp(deps: AppDeps = {}) {
     } catch {
       return c.json({ error: 'Apple sign-in could not be verified' }, 401);
     }
-    return session(c, claimWaitlist(rememberEmail(await linkIdentity({ apple_sub: id.sub }, installId, fullName ?? null), id.email), id.email));
+    return session(c, claimWaitlist(rememberEmail(await linkIdentity({ apple_sub: id.sub }, id.email, installId, fullName ?? null), id.email), id.email));
   });
 
   app.post('/v1/auth/google', async (c) => {
@@ -76,7 +82,7 @@ export function createApp(deps: AppDeps = {}) {
     } catch (e) {
       return c.json({ error: (e as Error).message }, 401);
     }
-    return session(c, claimWaitlist(rememberEmail(await linkIdentity({ google_sub: id.sub }, installId, null), id.email), id.email));
+    return session(c, claimWaitlist(rememberEmail(await linkIdentity({ google_sub: id.sub }, id.email, installId, null), id.email), id.email));
   });
 
   // ---------- email + password ----------
@@ -162,12 +168,7 @@ export function createApp(deps: AppDeps = {}) {
     if (users.byEmail(email)) return c.json(EXISTS, 409);
     const name = body.name?.trim().slice(0, 60) || null;
     const fields = { email, password_hash: passwordHash };
-    const guest = body.installId ? users.byInstall(body.installId) : undefined;
-    const user =
-      guest && !guest.apple_sub && !guest.google_sub && !guest.email
-        ? users.update(guest.id, { ...fields, ...ownTrial(guest), artist_name: guest.artist_name ?? name })
-        : users.update(users.create({ artist_name: name }).id, fields);
-    return session(c, claimWaitlist(user, email));
+    return session(c, claimWaitlist(openAccount(fields, { email }, body.installId, name), email));
   });
 
   app.post('/v1/auth/email/login', async (c) => {
@@ -233,18 +234,28 @@ export function createApp(deps: AppDeps = {}) {
    * A guest becoming an account keeps whatever free stencils it has left. One started with none only
    * because someone else signed out of this phone gets the new account's own free stencils.
    */
-  const ownTrial = (guest: User): Partial<User> => (guest.trial_withheld ? { free_left: config.freeAiStencils, trial_withheld: 0 } : {});
+  const ownTrial = (guest: User, who: Identities): Partial<User> =>
+    guest.trial_withheld ? { free_left: trials.forNewAccount(who), trial_withheld: 0 } : {};
+
+  /** A new account: the guest on this phone is upgraded, or a fresh one is made. */
+  function openAccount(fields: Partial<User>, who: Identities, installId: string | undefined, name: string | null): User {
+    const onPhone = installId ? users.byInstall(installId) : undefined;
+    if (onPhone && !hasIdentity(onPhone)) {
+      return users.update(onPhone.id, { ...fields, ...ownTrial(onPhone, who), artist_name: onPhone.artist_name ?? name });
+    }
+    // No guest here yet (say the app was offline when first opened): this account is the phone's trial.
+    const user = users.create({ artist_name: name, install_id: onPhone ? null : installId });
+    return users.update(user.id, { ...fields, free_left: trials.forNewAccount(who) });
+  }
 
   /** Existing account for this identity wins; otherwise the guest account on this phone is upgraded. */
-  async function linkIdentity(identity: { apple_sub?: string; google_sub?: string }, installId: string | undefined, name: string | null): Promise<User> {
+  async function linkIdentity(identity: { apple_sub?: string; google_sub?: string }, email: string | null, installId: string | undefined, name: string | null): Promise<User> {
     const existing = identity.apple_sub ? users.byApple(identity.apple_sub) : users.byGoogle(identity.google_sub!);
     if (existing) {
       await adoptGuestStencils(installId, existing);
       return existing;
     }
-    const guest = installId ? users.byInstall(installId) : undefined;
-    if (guest && !guest.apple_sub && !guest.google_sub && !guest.email) return users.update(guest.id, { ...identity, ...ownTrial(guest), artist_name: guest.artist_name ?? name });
-    return users.create({ ...identity, artist_name: name });
+    return openAccount(identity, { ...identity, identity_email: email }, installId, name);
   }
 
   /**
