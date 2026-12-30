@@ -30,7 +30,10 @@ export type User = {
   /** Bought top-ups still unused. Kept apart from the monthly allowance because paid credits never expire. */
   topup_left: number;
   free_left: number;
-  /** 1 on a guest started with no free stencils because this phone's trial went to an account that signed out. */
+  /**
+   * 1 on a guest whose free count says nothing about the next person to sign up here: it started with none
+   * because this phone had its trial, or its stencils went to another account. They get their own trial.
+   */
   trial_withheld: number;
   period_end: string | null;
   created_at: string;

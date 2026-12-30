@@ -520,6 +520,19 @@ test('phones from before the update are remembered', async () => {
   assert.equal((await guest('install-before-1')).account.freeLeft, 0);
 });
 
+test('a guest stencil that went to one account does not come off the next person’s free ones', async () => {
+  const phone = 'install-handed-1';
+  await signUp('first-owner@example.com', 'install-handed-other');
+  const login = () => json(postJson('/v1/auth/email/login', { email: 'first-owner@example.com', password: 'hunter2hunter2', installId: phone }));
+  await makeStencil((await guest(phone)).token);
+  await login(); // takes the guest's stencil along
+  // The guest itself still has only what it hadn't used.
+  assert.equal((await guest(phone)).account.freeLeft, 2);
+  // Someone else making their first account here starts with all of theirs.
+  assert.equal((await signUp('someone-else@example.com', phone)).account.freeLeft, 3);
+  assert.equal((await guest(phone)).account.freeLeft, 0);
+});
+
 test('a guest who used the free stencils does not get more by signing up', async () => {
   const g = await guest('install-used-1');
   for (let i = 0; i < 3; i++) await makeStencil(g.token);

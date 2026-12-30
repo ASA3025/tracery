@@ -231,8 +231,8 @@ export function createApp(deps: AppDeps = {}) {
     email && user.identity_email !== email ? users.update(user.id, { identity_email: email }) : user;
 
   /**
-   * A guest becoming an account keeps whatever free stencils it has left. One started with none only
-   * because someone else signed out of this phone gets the new account's own free stencils.
+   * A guest becoming an account keeps whatever free stencils it has left. If this phone's trial, or the
+   * stencils made with it, went to someone else, the new account gets its own free stencils instead.
    */
   const ownTrial = (guest: User, who: Identities): Partial<User> =>
     guest.trial_withheld ? { free_left: trials.forNewAccount(who), trial_withheld: 0 } : {};
@@ -265,7 +265,9 @@ export function createApp(deps: AppDeps = {}) {
   async function adoptGuestStencils(installId: string | undefined, user: User) {
     const guest = installId ? users.byInstall(installId) : undefined;
     if (!guest || guest.id === user.id || hasIdentity(guest)) return;
-    for (const { id } of stencils.forUser(guest.id)) {
+    const made = stencils.forUser(guest.id);
+    if (made.length) users.update(guest.id, { trial_withheld: 1 });
+    for (const { id } of made) {
       try {
         await storage.move(guest.id, user.id, id);
         stencils.setUser(id, user.id);
