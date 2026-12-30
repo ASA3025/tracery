@@ -32,6 +32,8 @@ export type User = {
   /** 1 on a guest started with no free stencils because this phone's trial went to an account that signed out. */
   trial_withheld: number;
   period_end: string | null;
+  /** When the store billed the paid month last handled (ms). Each paid month refills the allowance once. Kept after a plan ends. */
+  period_start: number | null;
   created_at: string;
 };
 
@@ -126,6 +128,7 @@ export function migrate(db: DatabaseSync) {
     if (!cols.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} TEXT`);
   }
   if (!cols.has('topup_left')) db.exec('ALTER TABLE users ADD COLUMN topup_left INTEGER NOT NULL DEFAULT 0');
+  if (!cols.has('period_start')) db.exec('ALTER TABLE users ADD COLUMN period_start INTEGER');
   if (!cols.has('trial_withheld')) {
     db.exec('ALTER TABLE users ADD COLUMN trial_withheld INTEGER NOT NULL DEFAULT 0');
     // None left but never made a stencil: started with none. Accounts should have had their own trial;

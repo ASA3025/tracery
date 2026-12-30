@@ -41,10 +41,13 @@ export function refundAi(u: User, from: ChargedFrom): User {
   return u;
 }
 
+/** Has this paid month not been handled yet? Each one starts when the store bills it, later than the last. */
+export const isNewPeriod = (u: User, start: number | null) => u.period_start === null || start === null || start > u.period_start;
+
 /** New subscription or a renewal: monthly allowance resets (no rollover). Top-ups are untouched. */
-export function startPeriod(u: User, plan: PlanId, periodEnd: string | null): User {
+export function startPeriod(u: User, plan: PlanId, periodEnd: string | null, periodStart: number | null = null): User {
   const n = PLANS[plan].monthlyStencils;
-  return users.update(u.id, { plan, credits_left: n, credits_total: n, period_end: periodEnd });
+  return users.update(u.id, { plan, credits_left: n, credits_total: n, period_end: periodEnd, period_start: periodStart ?? u.period_start });
 }
 
 /** Plan change mid-period: keep what was used, move to the new allowance. */
@@ -59,8 +62,9 @@ export function addTopUp(u: User, n: number): User {
   return users.update(u.id, { topup_left: u.topup_left + n });
 }
 
-export function endSubscription(u: User): User {
-  return users.update(u.id, { plan: null, credits_left: 0, credits_total: 0, period_end: null });
+/** `periodStart`: the month that ended, so a late message about it can't start it again. */
+export function endSubscription(u: User, periodStart: number | null = null): User {
+  return users.update(u.id, { plan: null, credits_left: 0, credits_total: 0, period_end: null, period_start: periodStart ?? u.period_start });
 }
 
 /** Shape the app expects (src/lib/types.ts Account). */

@@ -4,7 +4,7 @@
  * straight after a purchase so the app doesn't wait for the webhook.
  */
 import { config } from './config.js';
-import { addTopUp, changePlan, endSubscription, startPeriod } from './credits.js';
+import { addTopUp, changePlan, endSubscription, isNewPeriod, startPeriod } from './credits.js';
 import { markEventOnce, markTopUpOnce, users, type User } from './db.js';
 import { planForProduct, TOP_UP } from './plans.js';
 
@@ -15,6 +15,8 @@ type RcEvent = {
   original_app_user_id?: string;
   aliases?: string[];
   product_id?: string;
+  /** When the store billed this period. */
+  purchased_at_ms?: number | null;
   expiration_at_ms?: number | null;
   transaction_id?: string;
 };
@@ -36,15 +38,21 @@ export function handleRevenueCatEvent(e: RcEvent): 'ok' | 'duplicate' | 'ignored
   const user = findUser(e);
   if (!user) return 'ignored';
   const plan = e.product_id ? planForProduct(e.product_id) : null;
+  const start = e.purchased_at_ms ?? null;
+  // Messages can arrive late or out of order. One about an earlier month must not touch the current one.
+  const outdated = start !== null && user.period_start !== null && start < user.period_start;
   switch (e.type) {
     case 'INITIAL_PURCHASE':
     case 'RENEWAL':
-      if (plan) startPeriod(user, plan, iso(e.expiration_at_ms));
+      // One refill per paid month, however many messages mention it.
+      if (!isNewPeriod(user, start)) return 'duplicate';
+      if (plan) startPeriod(user, plan, iso(e.expiration_at_ms), start);
       return 'ok';
     case 'UNCANCELLATION':
     case 'SUBSCRIPTION_EXTENDED':
       // Same period, still running: no new allowance (or cancelling and un-cancelling would refill it).
-      if (plan && !user.plan) startPeriod(user, plan, iso(e.expiration_at_ms));
+      if (outdated) return 'ignored';
+      if (plan && !user.plan && isNewPeriod(user, start)) startPeriod(user, plan, iso(e.expiration_at_ms), start);
       else if (user.plan && e.expiration_at_ms) users.update(user.id, { period_end: iso(e.expiration_at_ms) });
       return 'ok';
     case 'NON_RENEWING_PURCHASE':
@@ -53,7 +61,8 @@ export function handleRevenueCatEvent(e: RcEvent): 'ok' | 'duplicate' | 'ignored
       }
       return 'ok';
     case 'EXPIRATION':
-      endSubscription(user);
+      if (outdated) return 'ignored';
+      endSubscription(user, start);
       return 'ok';
     default:
       // CANCELLATION (still active until expiry), BILLING_ISSUE, TEST, TRANSFER…: nothing to change yet.
@@ -73,7 +82,7 @@ export async function syncFromRevenueCat(user: User): Promise<User> {
   if (!res.ok) throw new Error(`RevenueCat ${res.status}`);
   const body = (await res.json()) as {
     subscriber?: {
-      subscriptions?: Record<string, { expires_date: string | null }>;
+      subscriptions?: Record<string, RcSubscription>;
       non_subscriptions?: Record<string, { id: string; store_transaction_id?: string }[]>;
     };
   };
@@ -88,15 +97,18 @@ export async function syncFromRevenueCat(user: User): Promise<User> {
   return user;
 }
 
-function applyPlan(user: User, subs: Record<string, { expires_date: string | null }>): User {
-  let best: { plan: ReturnType<typeof planForProduct>; expires: string | null } | null = null;
+type RcSubscription = { expires_date: string | null; purchase_date?: string | null };
+
+function applyPlan(user: User, subs: Record<string, RcSubscription>): User {
+  let best: { plan: ReturnType<typeof planForProduct>; expires: string | null; start: number | null } | null = null;
   for (const [productId, s] of Object.entries(subs)) {
     const plan = planForProduct(productId);
     if (!plan || (s.expires_date && new Date(s.expires_date) < new Date())) continue;
-    if (!best || (s.expires_date ?? '') > (best.expires ?? '')) best = { plan, expires: s.expires_date };
+    if (!best || (s.expires_date ?? '') > (best.expires ?? '')) best = { plan, expires: s.expires_date, start: s.purchase_date ? Date.parse(s.purchase_date) : null };
   }
   if (!best?.plan) return user.plan ? endSubscription(user) : user;
   if (user.plan === best.plan) return user;
   // First time we see this plan (webhook not here yet): start the period now.
-  return user.plan ? changePlan(user, best.plan, best.expires) : startPeriod(user, best.plan, best.expires);
+  if (user.plan) return changePlan(user, best.plan, best.expires);
+  return isNewPeriod(user, best.start) ? startPeriod(user, best.plan, best.expires, best.start) : user;
 }
