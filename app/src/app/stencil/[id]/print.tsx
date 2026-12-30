@@ -14,6 +14,7 @@ import { useStencil, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
 import type { ExportFormat, Ink, Paper, Printer, Units } from '@/lib/types';
 import { LengthStepper } from '@/components/LengthStepper';
+import { alignmentMarks, seamLines } from '@/lib/sheets';
 
 const STAGE_W = 300;
 /** Typical widths for common placements, as a starting point. */
@@ -60,6 +61,9 @@ export default function PrintScreen() {
   const perCm = Math.min(SHEET_W / pw, (STAGE_W - 24 - gap * (layout.cols - 1)) / (layout.cols * pw), 260 / (layout.rows * ph));
   const sheetW = pw * perCm;
   const sheetH = ph * perCm;
+  // Join guides in the preview, at the same places as on the printed sheets.
+  const { seamsX, seamsY } = seamLines(layout, width, height);
+  const marks = sheets > 1 ? alignmentMarks(layout, width, height) : [];
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setError(null);
@@ -88,8 +92,8 @@ export default function PrintScreen() {
             disabled={!way}
             loading={busy === 'print'}
             onPress={() => run('print', async () => {
-              await printStencil(s, opts);
-              setWay(null);
+              // Closing the print window isn't an error; keep their choice so they can try again.
+              if (await printStencil(s, opts)) setWay(null);
             })}
           />
           <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
@@ -118,6 +122,19 @@ export default function PrintScreen() {
                         style={{ position: 'absolute', left: -t.x * perCm, top: -t.y * perCm, width: width * perCm, height: height * perCm, transform: mirror ? [{ scaleX: -1 }] : [] }}
                       />
                     </View>
+                    {sheets > 1 ? (
+                      <JoinGuides
+                        perCm={perCm}
+                        left={left}
+                        w={t.w}
+                        h={t.h}
+                        cutX={c < layout.cols - 1 ? seamsX[c] - t.x : null}
+                        tickX={c > 0 ? seamsX[c - 1] - t.x : null}
+                        cutY={r < layout.rows - 1 ? seamsY[r] - t.y : null}
+                        tickY={r > 0 ? seamsY[r - 1] - t.y : null}
+                        marks={marks.filter((m) => m.x >= t.x + 0.45 && m.x <= t.x + t.w - 0.45 && m.y >= t.y + 0.45 && m.y <= t.y + t.h - 0.45).map((m) => ({ x: m.x - t.x, y: m.y - t.y }))}
+                      />
+                    ) : null}
                     {sheets > 1 ? <Text style={styles.sheetLabel}>{t.label}</Text> : null}
                   </View>
                 );
@@ -139,11 +156,28 @@ export default function PrintScreen() {
         {printer === 'thermal' ? <T.Small style={{ textAlign: 'center' }}>Black here because thermal printers use heat, not ink. It comes out purple on stencil paper.</T.Small> : null}
       </View>
 
+      {sheets > 1 ? (
+        <Card style={{ gap: 10 }}>
+          <T.Label>Joining the {sheets} sheets</T.Label>
+          <T.Small>Each sheet repeats a strip of the design from the sheet next to it, so you can line them up exactly.</T.Small>
+          {[
+            ['✂', 'Cut each sheet along its dashed line (shown above). Leave the edges with short marks uncut.'],
+            ['⊕', 'Lay the cut edge over the next sheet. Slide it until the circle-and-cross marks sit exactly on top of each other and the edge lines up with the short marks.'],
+            ['▭', 'Tape on the back. Join each row first (A1 to A2), then tape the rows together.'],
+          ].map(([icon, text], i) => (
+            <View key={i} style={styles.step}>
+              <Text style={styles.stepIcon}>{icon}</Text>
+              <T.Small style={{ flex: 1, color: colors.boneDim }}>{text}</T.Small>
+            </View>
+          ))}
+        </Card>
+      ) : null}
+
       <Card>
         <View style={styles.rowBetween}>
           <View style={{ flex: 1 }}>
             <T.Label>Width on skin</T.Label>
-            <T.Small>{sheets > 1 ? `Splits across ${layout.cols} × ${layout.rows} ${paper} sheets with alignment marks` : 'Keeps proportions'}</T.Small>
+            <T.Small>{sheets > 1 ? `Too big for one sheet, so it prints on ${sheets} ${paper} sheets that you tape together` : 'Keeps proportions'}</T.Small>
           </View>
           <LengthStepper label="Width on skin" value={width} units={units} min={MIN_WIDTH_CM} max={MAX_WIDTH_CM} onChange={setLiveCm} onCommit={setWidth} />
         </View>
@@ -198,17 +232,73 @@ export default function PrintScreen() {
           <Toggle label="4K image" value={fourK} onChange={setFourK} />
         </View>
       </Card>
-      {sheets > 1 ? (
-        <T.Small style={{ textAlign: 'center' }}>
-          To join: cut each sheet on its dashed line, lay the cut edge on the ticks of the next sheet so the ⊕ marks match, then tape. Start from A1.
-        </T.Small>
-      ) : null}
+
       <T.Small style={{ textAlign: 'center' }}>Print with scaling off (100% / Actual size), then check the 5 cm line with a ruler.</T.Small>
     </Screen>
   );
 }
 
+const GUIDE = '#222';
+/** Dashed line drawn as segments: RN can't dash a single border side on iOS. */
+function Dashes({ x, y, length, vertical }: { x: number; y: number; length: number; vertical: boolean }) {
+  const n = Math.max(1, Math.floor(length / 5));
+  return (
+    <>
+      {Array.from({ length: n }, (_, i) => (
+        <View
+          key={i}
+          style={vertical
+            ? { position: 'absolute', left: x - 0.5, top: y + i * 5, width: 1, height: 3, backgroundColor: GUIDE }
+            : { position: 'absolute', left: x + i * 5, top: y - 0.5, width: 3, height: 1, backgroundColor: GUIDE }}
+        />
+      ))}
+    </>
+  );
+}
+
+/** Cut lines, edge ticks and ⊕ marks on one sheet of the preview, in sheet cm from the print window. */
+function JoinGuides({ perCm, left, w, h, cutX, tickX, cutY, tickY, marks }: {
+  perCm: number; left: number; w: number; h: number;
+  cutX: number | null; tickX: number | null; cutY: number | null; tickY: number | null;
+  marks: { x: number; y: number }[];
+}) {
+  const ox = left * perCm;
+  const oy = MARGIN_CM * perCm;
+  const tick = 0.6 * perCm;
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {cutX !== null ? <Dashes vertical x={ox + cutX * perCm} y={oy - tick} length={h * perCm + 2 * tick} /> : null}
+      {cutY !== null ? <Dashes vertical={false} x={ox - tick} y={oy + cutY * perCm} length={w * perCm + 2 * tick} /> : null}
+      {tickX !== null ? (
+        <>
+          <View style={[styles.tickV, { left: ox + tickX * perCm - 0.75, top: oy - tick - 1, height: tick }]} />
+          <View style={[styles.tickV, { left: ox + tickX * perCm - 0.75, top: oy + h * perCm + 1, height: tick }]} />
+        </>
+      ) : null}
+      {tickY !== null ? (
+        <>
+          <View style={[styles.tickH, { top: oy + tickY * perCm - 0.75, left: ox - tick - 1, width: tick }]} />
+          <View style={[styles.tickH, { top: oy + tickY * perCm - 0.75, left: ox + w * perCm + 1, width: tick }]} />
+        </>
+      ) : null}
+      {marks.map((m, i) => (
+        <View key={i} style={[styles.mark, { left: ox + m.x * perCm - 3.5, top: oy + m.y * perCm - 3.5 }]}>
+          <View style={styles.markH} />
+          <View style={styles.markV} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  tickV: { position: 'absolute', width: 1.5, backgroundColor: GUIDE },
+  tickH: { position: 'absolute', height: 1.5, backgroundColor: GUIDE },
+  mark: { position: 'absolute', width: 7, height: 7, borderRadius: 3.5, borderWidth: 0.75, borderColor: GUIDE, backgroundColor: 'rgba(255,255,255,0.7)' },
+  markH: { position: 'absolute', left: -2, top: 2.75, width: 9.5, height: 0.75, backgroundColor: GUIDE },
+  markV: { position: 'absolute', top: -2, left: 2.75, width: 0.75, height: 9.5, backgroundColor: GUIDE },
+  step: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
+  stepIcon: { width: 20, textAlign: 'center', fontFamily: fonts.semibold, fontSize: 15, color: colors.accentSoft },
   stage: { alignItems: 'center', paddingVertical: 14, backgroundColor: colors.surface, borderRadius: 20, borderWidth: 1, borderColor: colors.border, gap: 10 },
   sheet: { backgroundColor: colors.white, borderRadius: 3, overflow: 'hidden' },
   sheetLabel: { position: 'absolute', right: 4, bottom: 3, fontFamily: fonts.semibold, fontSize: 9, color: colors.faint },
