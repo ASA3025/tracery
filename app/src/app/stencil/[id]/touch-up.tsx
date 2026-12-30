@@ -1,4 +1,4 @@
-import { BlendColor, Canvas, Group, Image as SkImageView, ImageFormat, Morphology, Path, type SkImage } from '@shopify/react-native-skia';
+import { BlendColor, Canvas, Group, Image as SkImageView, ImageFormat, Morphology, Path, Rect, type SkImage } from '@shopify/react-native-skia';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -177,6 +177,8 @@ export default function TouchUp() {
         <View style={styles.paper} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
           {image && baked && fit ? (
             <Canvas style={StyleSheet.absoluteFill}>
+              {/* The paper is exactly the picture, so everywhere that looks drawable is kept when you save. */}
+              <Rect x={fit.x} y={fit.y} width={image.width() * fit.scale} height={image.height() * fit.scale} color={colors.paper} />
               <Group transform={[{ translateX: fit.x }, { translateY: fit.y }, { scale: fit.scale }]} layer>
                 <SkImageView image={baked} x={0} y={0} width={image.width()} height={image.height()}>
                   <BlendColor color={colors.line} mode="srcIn" />
@@ -246,7 +248,7 @@ export default function TouchUp() {
 }
 
 const styles = StyleSheet.create({
-  paper: { flex: 1, backgroundColor: colors.paper, marginHorizontal: 16, borderRadius: 20, overflow: 'hidden' },
+  paper: { flex: 1, backgroundColor: colors.surface, marginHorizontal: 16, borderRadius: 20, overflow: 'hidden' },
   zoom: { position: 'absolute', top: 12, alignSelf: 'center', fontFamily: fonts.semibold, fontSize: 12, color: colors.bone, backgroundColor: 'rgba(15,14,13,0.7)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, overflow: 'hidden' },
   panel: { padding: 24, paddingBottom: 32, gap: 12 },
   sizeRow: { flexDirection: 'row', justifyContent: 'space-between' },
