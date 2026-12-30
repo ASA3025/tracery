@@ -90,8 +90,21 @@ async function pagesHtml(s: Stencil, o: ExportOptions) {
 
 const pageSize = (paper: Paper) => ({ width: PAPER_CM[paper][0] * PT_PER_CM, height: PAPER_CM[paper][1] * PT_PER_CM });
 
-export async function printStencil(s: Stencil, o: ExportOptions) {
-  await Print.printAsync({ html: await pagesHtml(s, o), ...pageSize(o.paper) });
+/** iOS rejects with this when the artist just closes the print window. That isn't a failure. */
+export const isPrintCancel = (e: unknown) => {
+  const { code = '', message = '' } = (e ?? {}) as { code?: string; message?: string };
+  return code === 'ERR_PRINT_INCOMPLETE' || /printing did not complete/i.test(message);
+};
+
+/** Prints at true size. Resolves false if the print window was closed without printing. */
+export async function printStencil(s: Stencil, o: ExportOptions): Promise<boolean> {
+  try {
+    await Print.printAsync({ html: await pagesHtml(s, o), ...pageSize(o.paper) });
+    return true;
+  } catch (e) {
+    if (isPrintCancel(e)) return false;
+    throw e;
+  }
 }
 
 async function share(uri: string, format: ExportFormat) {

@@ -137,7 +137,7 @@ export function sheetsHtml(o: PageOptions): string {
 <img src="${o.src(t)}" />${marks.filter((m) => inside(m, t)).map((m) => cross({ x: m.x - t.x, y: m.y - t.y })).join('')}
 </div>${o.cutLine && !multi ? `<div class="cut" style="left:${left - 0.3}cm;top:${MARGIN_CM - 0.3}cm;width:${t.w + 0.6}cm;height:${t.h + 0.6}cm"></div>` : ''}${seams}
 <footer><div class="check"><div class="bar"></div>5 cm check: measure this line. Print at 100%, no scaling.</div>
-<div class="label">${multi ? `${map}<span>Sheet <strong>${t.label}</strong> of ${layout.tiles.length} · cut on the dashed line, lay the edge on the next sheet's ticks, match the ⊕ marks, tape</span>` : ''}<span class="name">${esc(o.title)} · ${artW.toFixed(1)} × ${artH.toFixed(1)} cm</span></div></footer>
+<div class="label">${multi ? `${map}<span>Sheet <strong>${t.label}</strong> of ${layout.tiles.length} · cut on the dashed line, lay the cut edge on the next sheet so the ⊕ marks sit on top of each other, tape</span>` : ''}<span class="name">${esc(o.title)} · ${artW.toFixed(1)} × ${artH.toFixed(1)} cm</span></div></footer>
 </section>`;
   });
   return `<!doctype html><html><head><meta charset="utf-8"><style>
