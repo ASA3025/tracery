@@ -104,7 +104,7 @@ async function refreshFromServer(devFallback: () => Promise<{ account: Partial<A
   }
   for (let i = 0; i < 6; i++) {
     const res = await api.syncPurchases();
-    useStore.getState().updateAccount(res.account);
+    useStore.getState().refreshAccount(res.account);
     if (changed(res.account)) return;
     await sleep(2000);
   }
@@ -149,7 +149,7 @@ export async function restore() {
   if (purchasesEnabled) await Purchases.restorePurchases();
   if (!isDemoMode) {
     const res = await api.syncPurchases();
-    useStore.getState().updateAccount(res.account);
+    useStore.getState().refreshAccount(res.account);
   }
 }
 

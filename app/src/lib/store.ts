@@ -4,6 +4,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { config } from './config';
 import { deleteStencilFiles, fileStorage, relocate } from './files';
 import { newId } from './id';
+import { isSameAccount } from './owner';
 import { STENCIL_FILE_FIELDS, type Account, type Collection, type PendingJob, type Settings, type Stencil } from './types';
 
 /** The stencil with its file URIs pointed at this install's Documents folder. */
@@ -42,6 +43,11 @@ type State = {
   toggleInCollection: (stencilId: string, collectionId: string) => void;
   setOnboarded: (v: boolean) => void;
   updateAccount: (patch: Partial<Account>) => void;
+  /**
+   * An answer from the server about an account. Ignored if the artist has signed out or switched account
+   * since asking, so one account's count never shows under another.
+   */
+  refreshAccount: (fresh: Partial<Account>) => void;
   updateSettings: (patch: Partial<Settings>) => void;
   addStencil: (s: Stencil) => void;
   updateStencil: (id: string, patch: Partial<Stencil>) => void;
@@ -125,6 +131,9 @@ export const useStore = create<State>()(
         }),
       setOnboarded: (onboarded) => set({ onboarded }),
       updateAccount: (patch) => set({ account: { ...get().account, ...patch } }),
+      refreshAccount: (fresh) => {
+        if (isSameAccount(get().account, fresh)) get().updateAccount(fresh);
+      },
       updateSettings: (patch) => set({ settings: { ...get().settings, ...patch } }),
       pendingJobs: [],
       addPendingJob: (job) => set({ pendingJobs: [...get().pendingJobs.filter((j) => j.requestId !== job.requestId), job] }),

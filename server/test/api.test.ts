@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { createApp } from '../src/app.js';
-import { getDb, migrate, resetDb } from '../src/db.js';
+import { getDb, migrate, resetDb, trials, users } from '../src/db.js';
 import { AiRefused } from '../src/engine/gemini.js';
 import { sampleDrawing, samplePhoto } from './helpers.js';
 
@@ -444,6 +444,93 @@ test('a new account made on a signed-out phone gets its own 3 free stencils', as
   assert.equal((await guest('install-second-1')).account.freeLeft, 0);
   const back = (await (await postJson('/v1/auth/email/login', { email: 'second@example.com', password: 'hunter2hunter2', installId: 'install-second-1' })).json()) as { account: Record<string, any> };
   assert.equal(back.account.freeLeft, 0);
+});
+
+const json = async (res: Response | Promise<Response>) => (await res).json() as Promise<{ token: string; account: Record<string, any> }>;
+const signUp = (email: string, installId?: string) => json(postJson('/v1/auth/email/signup', { email, password: 'hunter2hunter2', installId }));
+const deleteMe = (token: string) => app.request('/v1/me', { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+
+test('signing in to an existing account and out leaves the phone’s own guest count alone', async () => {
+  await signUp('main@example.com', 'install-other-phone');
+  const phone = 'install-arun-1';
+  assert.equal((await guest(phone)).account.freeLeft, 3);
+  const login = () => json(postJson('/v1/auth/email/login', { email: 'main@example.com', password: 'hunter2hunter2', installId: phone }));
+  await makeStencil((await login()).token);
+  const g = await guest(phone);
+  assert.equal(g.account.freeLeft, 3); // the account paid, not the guest
+  // Not endless: once the guest has used them, signing in and out again brings none back.
+  for (let i = 0; i < 3; i++) await makeStencil(g.token);
+  await login();
+  assert.equal((await guest(phone)).account.freeLeft, 0);
+});
+
+test('deleting an account or guest does not refill the free stencils', async () => {
+  const phone = 'install-delete-1';
+  const a = await signUp('gone@example.com', phone);
+  for (let i = 0; i < 3; i++) await makeStencil(a.token);
+  await deleteMe(a.token);
+  // The phone remembers, however many times the guest is deleted too.
+  for (let i = 0; i < 2; i++) {
+    const g = await guest(phone);
+    assert.equal(g.account.freeLeft, 0);
+    await deleteMe(g.token);
+  }
+  // So does the email: signing up from a guest, or straight after deleting.
+  await guest(phone);
+  let again = await signUp('gone@example.com', phone);
+  assert.equal(again.account.freeLeft, 0);
+  await deleteMe(again.token);
+  again = await signUp('GONE@example.com', phone);
+  assert.equal(again.account.freeLeft, 0);
+  // A different person on this phone still gets their own.
+  assert.equal((await guest(phone)).account.freeLeft, 0);
+  assert.equal((await signUp('new@example.com', phone)).account.freeLeft, 3);
+  // Nothing readable is kept.
+  assert.ok(!JSON.stringify(getDb().prepare('SELECT * FROM trial_people').all()).includes('gone'));
+});
+
+test('deleting an account with free stencils left keeps those for next time', async () => {
+  const phone = 'install-delete-2';
+  const a = await signUp('part@example.com', phone);
+  await makeStencil(a.token);
+  await deleteMe(a.token);
+  await guest(phone);
+  assert.equal((await signUp('part@example.com', phone)).account.freeLeft, 2);
+});
+
+test('Apple and Google accounts are remembered by their id and by their email', () => {
+  const u = users.update(users.create({ google_sub: 'g-1' }).id, { identity_email: 'both@example.com', free_left: 0 });
+  users.delete(u.id);
+  assert.equal(trials.forNewAccount({ google_sub: 'g-1' }), 0);
+  assert.equal(trials.forNewAccount({ apple_sub: 'a-1', identity_email: 'both@example.com' }), 0);
+  assert.equal(trials.forNewAccount({ email: 'both@example.com' }), 0);
+  assert.equal(trials.forNewAccount({ apple_sub: 'a-1' }), 3);
+});
+
+test('an account made before the phone had a guest counts as the phone’s trial', async () => {
+  assert.equal((await signUp('direct@example.com', 'install-direct-1')).account.freeLeft, 3);
+  assert.equal((await guest('install-direct-1')).account.freeLeft, 0);
+});
+
+test('phones from before the update are remembered', async () => {
+  const g = await guest('install-before-1');
+  getDb().exec('DELETE FROM trial_phones');
+  migrate(getDb());
+  await deleteMe(g.token);
+  assert.equal((await guest('install-before-1')).account.freeLeft, 0);
+});
+
+test('a guest stencil that went to one account does not come off the next person’s free ones', async () => {
+  const phone = 'install-handed-1';
+  await signUp('first-owner@example.com', 'install-handed-other');
+  const login = () => json(postJson('/v1/auth/email/login', { email: 'first-owner@example.com', password: 'hunter2hunter2', installId: phone }));
+  await makeStencil((await guest(phone)).token);
+  await login(); // takes the guest's stencil along
+  // The guest itself still has only what it hadn't used.
+  assert.equal((await guest(phone)).account.freeLeft, 2);
+  // Someone else making their first account here starts with all of theirs.
+  assert.equal((await signUp('someone-else@example.com', phone)).account.freeLeft, 3);
+  assert.equal((await guest(phone)).account.freeLeft, 0);
 });
 
 test('a guest who used the free stencils does not get more by signing up', async () => {
