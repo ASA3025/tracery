@@ -190,10 +190,11 @@ async function catchUp(active?: string[]) {
   checking = true;
   try {
     await ensureRightAccount();
-    const { userId, plan } = useStore.getState().account;
+    const { userId, plan, renewsAt } = useStore.getState().account;
+    const ranOut = plan !== null && renewsAt !== null && Date.parse(renewsAt) < Date.now();
     const subs = active ?? (await Purchases.getCustomerInfo()).activeSubscriptions;
     if (userId !== useStore.getState().account.userId) return;
-    if (!unconfirmed && !isMissingPlan(PLANS, plan, subs)) return;
+    if (!unconfirmed && !ranOut && !isMissingPlan(PLANS, plan, subs)) return;
     if (await checkWithServer()) unconfirmed = false;
   } catch {
     // Offline: tried again next time the app is opened.

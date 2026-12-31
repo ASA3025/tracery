@@ -39,7 +39,8 @@ export function createApp(deps: AppDeps = {}) {
   app.get('/health', (c) => c.json({ ok: true, ai: aiConfigured(), mail: mailReady() }));
 
   // ---------- auth ----------
-  const session = async (c: Context<Env>, user: User) => c.json({ token: await issueToken(user.id), account: publicAccount(user) });
+  /** Signing in or opening the app. A plan whose month has run out is checked first, so it never shows a plan that ended or moved. */
+  const session = async (c: Context<Env>, user: User) => c.json({ token: await issueToken(user.id), account: publicAccount(await checkOverdue(user)) });
 
   app.post('/v1/auth/guest', async (c) => {
     const { installId, resume } = await c.req.json<{ installId?: string; resume?: boolean }>();
@@ -289,7 +290,7 @@ export function createApp(deps: AppDeps = {}) {
   });
 
   // Called at every launch. The new token keeps anyone who uses the app signed in for good.
-  app.get('/v1/me', async (c) => session(c, await checkOverdue(c.get('user'))));
+  app.get('/v1/me', (c) => session(c, c.get('user')));
 
   app.patch('/v1/me', async (c) => {
     const body = await c.req.json<{ artistName?: string; studio?: string }>();

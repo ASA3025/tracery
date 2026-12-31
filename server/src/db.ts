@@ -148,6 +148,8 @@ export function migrate(db: DatabaseSync) {
   if (!cols.has('topup_left')) db.exec('ALTER TABLE users ADD COLUMN topup_left INTEGER NOT NULL DEFAULT 0');
   if (!cols.has('period_start')) db.exec('ALTER TABLE users ADD COLUMN period_start INTEGER');
   if (!cols.has('period_tx')) db.exec('ALTER TABLE users ADD COLUMN period_tx TEXT');
+  const months = new Set((db.prepare('PRAGMA table_info(paid_months)').all() as { name: string }[]).map((c) => c.name));
+  if (months.size && !months.has('subscription_id')) db.exec('ALTER TABLE paid_months ADD COLUMN subscription_id TEXT');
   if (!cols.has('trial_withheld')) {
     db.exec('ALTER TABLE users ADD COLUMN trial_withheld INTEGER NOT NULL DEFAULT 0');
     // None left but never made a stencil: started with none. Accounts should have had their own trial;
@@ -359,6 +361,14 @@ export const paidMonths = {
       )
       .run(tx, userId, creditsLeft);
   },
+  /** Notes which subscription a month belongs to: the store's first transaction, the same for every renewal and upgrade. */
+  setSubscription: (tx: string, subscriptionId: string) =>
+    void getDb().prepare('UPDATE paid_months SET subscription_id = ? WHERE transaction_id = ?').run(subscriptionId, tx),
+  /** Other accounts still on a month of this subscription. */
+  othersOn: (subscriptionId: string, userId: string) =>
+    getDb()
+      .prepare('SELECT u.* FROM users u JOIN paid_months m ON m.transaction_id = u.period_tx AND m.user_id = u.id WHERE m.subscription_id = ? AND u.id <> ? AND u.plan IS NOT NULL')
+      .all(subscriptionId, userId) as User[],
 };
 
 /** Returns false if this webhook event was already processed. */
