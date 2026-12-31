@@ -13,6 +13,7 @@ import { config, isDemoMode } from './config';
 import { loadImage, traceImage, watermark } from './engine/onDevice';
 import { copyInto, writeBase64 } from './files';
 import { sendOrCollect, waitForJob } from './jobs';
+import { isWanted } from './owner';
 import { isSubscribed, useStore } from './store';
 import type { Category, LineWeight, PendingJob, PhotoAnalysis, Stencil, StencilResult, StencilStyle, Detail } from './types';
 
@@ -131,8 +132,8 @@ const isFinal = (e: unknown) =>
 
 /** Stops a job's upload, by request id (the artist pressed Cancel). */
 const stopSending = new Map<string, () => void>();
-const isCancelled = (job: PendingJob) =>
-  useStore.getState().pendingJobs.some((j) => j.requestId === job.requestId && j.cancelled === true);
+/** Cancelled, or its account signed out: never send it again, or the next account would pay for it. */
+const isCancelled = (job: PendingJob) => !isWanted(useStore.getState().pendingJobs, job.requestId);
 class Cancelled extends Error {}
 
 /** Thrown when the stencil is still being made but the phone couldn't collect it yet. */
@@ -212,7 +213,7 @@ function dropJob(job: PendingJob) {
 async function finishStencil(job: PendingJob, result: StencilResult): Promise<Stencil> {
   const state = useStore.getState();
   const opts = job.opts;
-  if (Object.keys(result.account).length) state.updateAccount(result.account);
+  state.refreshAccount(result.account);
   const existing = state.stencils.find((x) => x.id === result.id);
   if (existing) {
     dropJob(job);
@@ -282,7 +283,7 @@ async function confirmCancel(job: PendingJob) {
       await whenActive();
       try {
         const { cancelled, account } = await withSession(() => api.cancelStencil(job.requestId));
-        if (account) useStore.getState().updateAccount(account);
+        if (account) useStore.getState().refreshAccount(account);
         if (cancelled) return dropJob(job);
         // The server kept it, and it has been paid for, so it shouldn't vanish: put it in the Library.
         const kept = { ...job, cancelled: false };

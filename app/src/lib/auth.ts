@@ -11,6 +11,7 @@ import { api, ApiError, setAuthToken } from './api';
 import { isDemoMode } from './config';
 import { configurePurchases } from './purchases';
 import { newId } from './id';
+import { isSameAccount } from './owner';
 import { useStore } from './store';
 import type { Account } from './types';
 
@@ -48,6 +49,8 @@ export async function bootstrapSession() {
     if (account.userId) configurePurchases(account.userId);
     try {
       const { account: fresh, token } = await api.me();
+      // Signed out or switched account while waiting: leave the new session alone.
+      if (!isSameAccount(useStore.getState().account, fresh)) return;
       if (token) setAuthToken(token);
       useStore.getState().updateAccount({ ...fresh, ...(token ? { token } : {}) });
       return;
@@ -152,7 +155,7 @@ export async function resetPassword(email: string, code: string, password: strin
 /** For someone already signed in with email. They stay signed in. */
 export async function changePassword(current: string, password: string) {
   const { account } = await api.changePassword(current, password);
-  useStore.getState().updateAccount(account);
+  useStore.getState().refreshAccount(account);
 }
 
 /** Keep using the guest account on this phone. */

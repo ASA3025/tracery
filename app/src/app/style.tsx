@@ -31,7 +31,7 @@ export default function ChooseStyle() {
   // Looks like they've run out: check with the server first, in case the month has just renewed.
   useEffect(() => {
     if (!out || isDemoMode) return;
-    api.me().then(({ account: fresh }) => useStore.getState().updateAccount(fresh)).catch(() => undefined);
+    api.me().then(({ account: fresh }) => useStore.getState().refreshAccount(fresh)).catch(() => undefined);
   }, [out]);
 
   if (!draft.photoUri) return <Redirect href="/new" />;

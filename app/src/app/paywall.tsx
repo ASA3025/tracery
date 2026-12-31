@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
@@ -7,7 +7,7 @@ import { Button, IconButton, Screen, T, useScreenError } from '@/components/ui';
 import { config } from '@/lib/config';
 import { errorText } from '@/lib/errors';
 import { PLANS, TOP_UP, type PlanId } from '@/lib/plans';
-import { isDowngrade, loadPrices, PurchaseCancelled, purchasesEnabled, restore, subscribe } from '@/lib/purchases';
+import { isDowngrade, PurchaseCancelled, PurchasePending, purchasesEnabled, restore, subscribe, usePrices } from '@/lib/purchases';
 import { unlockStencil } from '@/lib/stencils';
 import { isSubscribed, useStore } from '@/lib/store';
 import { colors, fonts } from '@/lib/theme';
@@ -17,16 +17,11 @@ const PERKS = ['Portrait mode for faces and pets', 'No watermark, print at true 
 export default function Paywall() {
   const { unlock } = useLocalSearchParams<{ unlock?: string }>();
   const [plan, setPlan] = useState<PlanId>('pro');
-  const [prices, setPrices] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<'buy' | 'restore' | null>(null);
 
   const [error, setError] = useScreenError();
 
-  useEffect(() => {
-    void loadPrices().then(setPrices);
-  }, []);
-
-  const price = (productId: string, fallback: string) => prices[productId] ?? fallback;
+  const price = usePrices();
   const chosen = PLANS.find((p) => p.id === plan)!;
 
   const finish = async () => {
@@ -56,7 +51,10 @@ export default function Paywall() {
       if (purchasesEnabled && isDowngrade(current, plan)) Alert.alert('Plan change booked', `You keep your current plan until the month you’ve paid for ends, then move to ${chosen.name}.`);
       await finish();
     } catch (e) {
-      if (!(e instanceof PurchaseCancelled)) setError(`Purchase failed. ${errorText(e)}`);
+      if (e instanceof PurchaseCancelled) {
+        // Apple's "You are currently subscribed" box looks the same to us as a plain cancel.
+        if (!isSubscribed(useStore.getState().account)) setError('Nothing was charged. If Apple says you already have a plan, tap Restore purchase.');
+      } else setError(e instanceof PurchasePending ? e.message : `Purchase failed. ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
@@ -70,7 +68,7 @@ export default function Paywall() {
       if (isSubscribed(useStore.getState().account)) await finish();
       else setError('Nothing to restore. We could not find an active Tracery plan on this account.');
     } catch (e) {
-      setError(`Restore failed. ${errorText(e)}`);
+      setError(e instanceof PurchasePending ? e.message : `Restore failed. ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
@@ -82,7 +80,7 @@ export default function Paywall() {
       error={error}
       footer={
         <>
-          <Button title={`Start ${chosen.name} · ${price(chosen.productId, chosen.price)}/mo`} loading={busy === 'buy'} onPress={buy} />
+          <Button title={`Start ${chosen.name} · ${price(chosen)}/mo`} loading={busy === 'buy'} onPress={buy} />
           <View style={styles.links}>
             <Text style={styles.link} onPress={busy ? undefined : doRestore} accessibilityRole="button">{busy === 'restore' ? 'Restoring…' : 'Restore purchase'}</Text>
             <Text style={styles.link} onPress={() => Linking.openURL(config.legal.terms)} accessibilityRole="link">Terms</Text>
@@ -123,7 +121,7 @@ export default function Paywall() {
                 <Text style={styles.planDesc}>{p.tagline}</Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
-                <Text style={styles.planPrice}>{price(p.productId, p.price)}</Text>
+                <Text style={styles.planPrice}>{price(p)}</Text>
                 <Text style={styles.planDesc}>per month</Text>
               </View>
             </Pressable>
@@ -131,7 +129,7 @@ export default function Paywall() {
         })}
       </View>
       <T.Small style={{ textAlign: 'center' }}>
-        Run out before the month ends? Top up {TOP_UP.stencils} AI stencils for {price(TOP_UP.productId, TOP_UP.price)}.
+        Run out before the month ends? Top up {TOP_UP.stencils} AI stencils for {price(TOP_UP)}.
       </T.Small>
       <T.Small style={{ textAlign: 'center', color: colors.subtle }}>
         Monthly subscription. Payment is charged to your Apple ID when you confirm. It renews automatically each month at the same price unless

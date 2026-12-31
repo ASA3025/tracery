@@ -3,6 +3,7 @@
  * Fine for launch on a single small server with a persistent volume;
  * swap for Postgres when there are several server instances.
  */
+import { createHmac } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -29,9 +30,16 @@ export type User = {
   /** Bought top-ups still unused. Kept apart from the monthly allowance because paid credits never expire. */
   topup_left: number;
   free_left: number;
-  /** 1 on a guest started with no free stencils because this phone's trial went to an account that signed out. */
+  /**
+   * 1 on a guest whose free count says nothing about the next person to sign up here: it started with none
+   * because this phone had its trial, or its stencils went to another account. They get their own trial.
+   */
   trial_withheld: number;
   period_end: string | null;
+  /** When the store billed the paid month last handled (ms). Each paid month refills the allowance once. Kept after a plan ends. */
+  period_start: number | null;
+  /** The store's transaction for that month, when known. See `paidMonths`. */
+  period_tx: string | null;
   created_at: string;
 };
 
@@ -114,6 +122,18 @@ export function getDb(): DatabaseSync {
       id TEXT PRIMARY KEY,
       received_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS paid_months (
+      transaction_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      credits_left INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS trial_phones (
+      install_id TEXT PRIMARY KEY
+    );
+    CREATE TABLE IF NOT EXISTS trial_people (
+      key TEXT PRIMARY KEY,
+      free_left INTEGER NOT NULL
+    );
   `);
   migrate(db);
   return db;
@@ -126,6 +146,8 @@ export function migrate(db: DatabaseSync) {
     if (!cols.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} TEXT`);
   }
   if (!cols.has('topup_left')) db.exec('ALTER TABLE users ADD COLUMN topup_left INTEGER NOT NULL DEFAULT 0');
+  if (!cols.has('period_start')) db.exec('ALTER TABLE users ADD COLUMN period_start INTEGER');
+  if (!cols.has('period_tx')) db.exec('ALTER TABLE users ADD COLUMN period_tx TEXT');
   if (!cols.has('trial_withheld')) {
     db.exec('ALTER TABLE users ADD COLUMN trial_withheld INTEGER NOT NULL DEFAULT 0');
     // None left but never made a stencil: started with none. Accounts should have had their own trial;
@@ -136,6 +158,8 @@ export function migrate(db: DatabaseSync) {
     db.exec(`UPDATE users SET trial_withheld = 1 WHERE ${neverHadTrial} AND NOT ${signedUp}`);
   }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email)');
+  // Phones from before they were remembered.
+  db.exec('INSERT OR IGNORE INTO trial_phones (install_id) SELECT install_id FROM users WHERE install_id IS NOT NULL');
 }
 
 /** For tests: start from an empty database. */
@@ -166,6 +190,7 @@ export const users = {
     getDb()
       .prepare('INSERT INTO users (id, install_id, apple_sub, google_sub, artist_name, free_left) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, fields.install_id ?? null, fields.apple_sub ?? null, fields.google_sub ?? null, fields.artist_name ?? null, config.freeAiStencils);
+    if (fields.install_id) trials.rememberPhone(fields.install_id);
     return users.get(id)!;
   },
   update(id: string, fields: Partial<Omit<User, 'id' | 'created_at'>>): User {
@@ -178,6 +203,9 @@ export const users = {
   },
   delete: (id: string) => {
     const d = getDb();
+    const user = users.get(id);
+    if (user) trials.rememberPerson(user);
+    if (user?.plan && user.period_tx) paidMonths.save(user.period_tx, user.id, user.credits_left);
     d.prepare('DELETE FROM library WHERE user_id = ?').run(id);
     d.prepare('DELETE FROM library_collections WHERE user_id = ?').run(id);
     d.prepare('DELETE FROM users WHERE id = ?').run(id);
@@ -188,6 +216,44 @@ export const users = {
 
 /** Has the artist signed in with Apple, Google or email (not just a guest on one phone)? */
 export const hasIdentity = (u: User) => Boolean(u.apple_sub || u.google_sub || u.email);
+
+/** The ways one person can be recognised if they sign up again. */
+export type Identities = Partial<Pick<User, 'email' | 'identity_email' | 'apple_sub' | 'google_sub'>>;
+
+/** Scrambled with our secret, so a deleted account leaves no readable email or id behind. */
+const personKeys = (who: Identities) =>
+  [
+    ...new Set([who.email, who.identity_email].filter(Boolean).map((email) => `email:${email}`)),
+    who.apple_sub && `apple:${who.apple_sub}`,
+    who.google_sub && `google:${who.google_sub}`,
+  ]
+    .filter((v): v is string => Boolean(v))
+    .map((v) => createHmac('sha256', config.sessionSecret).update(`trial:${v}`).digest('hex'));
+
+/**
+ * Who already had the free stencils. Outlives accounts, so deleting one and starting again on the
+ * same phone, or with the same email, Apple or Google account, doesn't refill them.
+ */
+export const trials = {
+  phoneHadOne: (installId: string) => getDb().prepare('SELECT 1 FROM trial_phones WHERE install_id = ?').get(installId) !== undefined,
+  rememberPhone: (installId: string) => {
+    getDb().prepare('INSERT OR IGNORE INTO trial_phones (install_id) VALUES (?)').run(installId);
+  },
+  /** On deleting an account: keeps what was left of its trial (a waitlist bonus isn't part of it). */
+  rememberPerson(user: User) {
+    const left = Math.min(user.free_left, config.freeAiStencils);
+    const save = getDb().prepare(
+      'INSERT INTO trial_people (key, free_left) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET free_left = MIN(free_left, excluded.free_left)',
+    );
+    for (const key of personKeys(user)) save.run(key, left);
+  },
+  /** Free stencils a new account starts with: the full trial, or what was left when they deleted their last one. */
+  forNewAccount(who: Identities): number {
+    const find = getDb().prepare('SELECT free_left FROM trial_people WHERE key = ?');
+    const left = personKeys(who).map((key) => (find.get(key) as { free_left: number } | undefined)?.free_left ?? config.freeAiStencils);
+    return Math.min(config.freeAiStencils, ...left);
+  },
+};
 
 export type LibraryRow = { id: string; meta: string; files: string; deleted: number; updated_at: number };
 
@@ -277,11 +343,32 @@ export const stencils = {
   forUser: (userId: string) => getDb().prepare('SELECT id FROM stencils WHERE user_id = ?').all(userId) as { id: string }[],
 };
 
+/**
+ * Which account has each paid month's allowance. A subscription belongs to the Apple or Google account, so it can
+ * move between Tracery accounts; its stencils then move with it, instead of every account getting a full set.
+ * `credits_left` is what remained when the last account let go of it (it is only current then).
+ */
+export const paidMonths = {
+  get: (tx: string) =>
+    getDb().prepare('SELECT user_id, credits_left FROM paid_months WHERE transaction_id = ?').get(tx) as { user_id: string; credits_left: number } | undefined,
+  save(tx: string, userId: string, creditsLeft: number) {
+    getDb()
+      .prepare(
+        `INSERT INTO paid_months (transaction_id, user_id, credits_left) VALUES (?, ?, ?)
+         ON CONFLICT (transaction_id) DO UPDATE SET user_id = excluded.user_id, credits_left = excluded.credits_left`,
+      )
+      .run(tx, userId, creditsLeft);
+  },
+};
+
 /** Returns false if this webhook event was already processed. */
 export function markEventOnce(id: string): boolean {
   const res = getDb().prepare('INSERT OR IGNORE INTO webhook_events (id) VALUES (?)').run(id);
   return Number(res.changes) > 0;
 }
+
+/** Lets RevenueCat send an event again after we failed to handle it. */
+export const forgetEvent = (id: string) => void getDb().prepare('DELETE FROM webhook_events WHERE id = ?').run(id);
 
 /** Records a top-up store transaction; false if it was already credited (webhook and sync both see it). */
 export function markTopUpOnce(transactionId: string, userId: string): boolean {
