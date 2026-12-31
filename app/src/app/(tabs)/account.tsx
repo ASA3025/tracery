@@ -4,8 +4,8 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Card, Group, IconButton, Row, Screen, T, UsageMeter, useScreenError } from '@/components/ui';
 import { errorText } from '@/lib/errors';
-import { planById, TOP_UP } from '@/lib/plans';
-import { buyTopUp, manageSubscription, PurchaseCancelled, purchasesEnabled, restore } from '@/lib/purchases';
+import { planById, PLANS, TOP_UP } from '@/lib/plans';
+import { buyTopUp, manageSubscription, PurchaseCancelled, PurchasePending, purchasesEnabled, restore, usePrices } from '@/lib/purchases';
 import { aiStencilsLeft, isSubscribed, useStore } from '@/lib/store';
 import { config } from '@/lib/config';
 import { colors, fonts } from '@/lib/theme';
@@ -19,6 +19,7 @@ export default function Account() {
   const account = useStore((s) => s.account);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useScreenError();
+  const price = usePrices();
   const plan = planById(account.plan);
   const subscribed = isSubscribed(account);
 
@@ -29,7 +30,7 @@ export default function Account() {
       await fn();
       if (ok) Alert.alert(ok);
     } catch (e) {
-      if (!(e instanceof PurchaseCancelled)) setError(`Something went wrong. ${errorText(e)}`);
+      if (!(e instanceof PurchaseCancelled)) setError(e instanceof PurchasePending ? e.message : `Something went wrong. ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
@@ -74,20 +75,20 @@ export default function Account() {
         <Card style={styles.topUp}>
           <View style={{ flex: 1 }}>
             <T.Label>Need more this month?</T.Label>
-            <T.Small>{TOP_UP.stencils} AI stencils · {TOP_UP.price} one-off</T.Small>
+            <T.Small>{TOP_UP.stencils} AI stencils · {price(TOP_UP)} one-off</T.Small>
           </View>
           <Button title="Top up" onPress={() => run('topup', buyTopUp, `${TOP_UP.stencils} AI stencils added`)} loading={busy === 'topup'} style={{ height: 44 }} />
         </Card>
       ) : (
         <Card>
           <T.Label>Unlock clean, print-ready stencils</T.Label>
-          <T.Small>Plans from £12.99 a month. Cancel anytime.</T.Small>
+          <T.Small>Plans from {price(PLANS[0])} a month. Cancel anytime.</T.Small>
           <Button title="See plans" onPress={() => router.push('/paywall')} style={{ marginTop: 4 }} />
         </Card>
       )}
 
       <Group title="Subscription">
-        <Row label="Plan" value={plan ? `${plan.name} ${plan.price}/mo${account.renewsAt ? ` · renews ${date(account.renewsAt)}` : ''}` : 'Free'} />
+        <Row label="Plan" value={plan ? `${plan.name} ${price(plan)}/mo${account.renewsAt ? ` · renews ${date(account.renewsAt)}` : ''}` : 'Free'} />
         <Row label={subscribed ? 'Change plan' : 'See plans'} onPress={() => router.push('/paywall')} />
         {subscribed ? (
           <Row

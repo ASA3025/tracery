@@ -4,9 +4,12 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { LogoMark } from '@/components/Art';
 import { Button, Card, Pill, Screen, T } from '@/components/ui';
+import { PLANS } from '@/lib/plans';
+import { usePrices } from '@/lib/purchases';
 import { colors, fonts } from '@/lib/theme';
 
 export default function Welcome() {
+  const price = usePrices();
   return (
     <Screen footer={<Button title="Make my first stencil" onPress={() => router.push('/new')} />}>
       <View style={styles.brandRow}>
@@ -45,7 +48,7 @@ export default function Welcome() {
         <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
           <T.Label>Plans from</T.Label>
           <Text>
-            <Text style={styles.price}>£12.99</Text>
+            <Text style={styles.price}>{price(PLANS[0])}</Text>
             <Text style={styles.per}> / month</Text>
           </Text>
         </View>

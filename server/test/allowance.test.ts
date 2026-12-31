@@ -76,10 +76,10 @@ test('a paid month refills the allowance once, whatever else happens', async () 
 test('the check straight after buying and the store message about it count as one refill', async (t) => {
   const { token, send, me } = await subscriber();
   const now = Date.now();
-  const key = config.revenueCat as { secretKey: string };
-  const before = key.secretKey;
-  key.secretKey = 'sk_test';
-  t.after(() => void (key.secretKey = before));
+  const key = config.revenueCat as { readKey: string };
+  const before = key.readKey;
+  key.readKey = 'test';
+  t.after(() => void (key.readKey = before));
   const day = (n: number) => new Date(now + n * 864e5).toISOString();
   t.mock.method(globalThis, 'fetch', async () =>
     Response.json({ subscriber: { subscriptions: { tracery_starter_monthly: { purchase_date: day(-1), expires_date: day(29) } } } }));

@@ -42,7 +42,8 @@ server to fake purchases. Production refuses to start with it on.
 1. Create a project at https://app.revenuecat.com, add the iOS and Android apps.
 2. Import the 4 products, create an entitlement **`pro`** attached to the 3 subscriptions.
 3. Copy the public SDK keys into the app env: `EXPO_PUBLIC_REVENUECAT_IOS_KEY`, `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY`.
-4. Copy the secret API key (v1) into the server as `REVENUECAT_SECRET_KEY`.
+4. Optional: a secret API key (v1) on the server as `REVENUECAT_SECRET_KEY`. Without one the server checks
+   purchases with the public iOS key (`REVENUECAT_PUBLIC_KEY`, already the default).
 5. Integrations → Webhooks: URL `https://api.gettracery.com/v1/webhooks/revenuecat`,
    Authorization header value e.g. `Bearer <random string>`; put the same value in `REVENUECAT_WEBHOOK_AUTH`.
 

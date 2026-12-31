@@ -147,5 +147,5 @@ export const api = {
   libraryCollections: (list: Collection[]) =>
     request<{ updatedAt: number }>('/v1/library/collections', { method: 'PUT', body: JSON.stringify({ list }) }),
   /** Ask the server to re-read the RevenueCat subscriber right after a purchase. */
-  syncPurchases: () => request<{ account: Partial<Account> }>('/v1/purchases/sync', { method: 'POST' }),
+  syncPurchases: () => request<{ account: Partial<Account> }>('/v1/purchases/sync', { method: 'POST' }, 15_000),
 };

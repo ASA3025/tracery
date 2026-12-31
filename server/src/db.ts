@@ -38,6 +38,8 @@ export type User = {
   period_end: string | null;
   /** When the store billed the paid month last handled (ms). Each paid month refills the allowance once. Kept after a plan ends. */
   period_start: number | null;
+  /** The store's transaction for that month, when known. See `paidMonths`. */
+  period_tx: string | null;
   created_at: string;
 };
 
@@ -120,6 +122,11 @@ export function getDb(): DatabaseSync {
       id TEXT PRIMARY KEY,
       received_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS paid_months (
+      transaction_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      credits_left INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS trial_phones (
       install_id TEXT PRIMARY KEY
     );
@@ -140,6 +147,7 @@ export function migrate(db: DatabaseSync) {
   }
   if (!cols.has('topup_left')) db.exec('ALTER TABLE users ADD COLUMN topup_left INTEGER NOT NULL DEFAULT 0');
   if (!cols.has('period_start')) db.exec('ALTER TABLE users ADD COLUMN period_start INTEGER');
+  if (!cols.has('period_tx')) db.exec('ALTER TABLE users ADD COLUMN period_tx TEXT');
   if (!cols.has('trial_withheld')) {
     db.exec('ALTER TABLE users ADD COLUMN trial_withheld INTEGER NOT NULL DEFAULT 0');
     // None left but never made a stencil: started with none. Accounts should have had their own trial;
@@ -197,6 +205,7 @@ export const users = {
     const d = getDb();
     const user = users.get(id);
     if (user) trials.rememberPerson(user);
+    if (user?.plan && user.period_tx) paidMonths.save(user.period_tx, user.id, user.credits_left);
     d.prepare('DELETE FROM library WHERE user_id = ?').run(id);
     d.prepare('DELETE FROM library_collections WHERE user_id = ?').run(id);
     d.prepare('DELETE FROM users WHERE id = ?').run(id);
@@ -334,11 +343,32 @@ export const stencils = {
   forUser: (userId: string) => getDb().prepare('SELECT id FROM stencils WHERE user_id = ?').all(userId) as { id: string }[],
 };
 
+/**
+ * Which account has each paid month's allowance. A subscription belongs to the Apple or Google account, so it can
+ * move between Tracery accounts; its stencils then move with it, instead of every account getting a full set.
+ * `credits_left` is what remained when the last account let go of it (it is only current then).
+ */
+export const paidMonths = {
+  get: (tx: string) =>
+    getDb().prepare('SELECT user_id, credits_left FROM paid_months WHERE transaction_id = ?').get(tx) as { user_id: string; credits_left: number } | undefined,
+  save(tx: string, userId: string, creditsLeft: number) {
+    getDb()
+      .prepare(
+        `INSERT INTO paid_months (transaction_id, user_id, credits_left) VALUES (?, ?, ?)
+         ON CONFLICT (transaction_id) DO UPDATE SET user_id = excluded.user_id, credits_left = excluded.credits_left`,
+      )
+      .run(tx, userId, creditsLeft);
+  },
+};
+
 /** Returns false if this webhook event was already processed. */
 export function markEventOnce(id: string): boolean {
   const res = getDb().prepare('INSERT OR IGNORE INTO webhook_events (id) VALUES (?)').run(id);
   return Number(res.changes) > 0;
 }
+
+/** Lets RevenueCat send an event again after we failed to handle it. */
+export const forgetEvent = (id: string) => void getDb().prepare('DELETE FROM webhook_events WHERE id = ?').run(id);
 
 /** Records a top-up store transaction; false if it was already credited (webhook and sync both see it). */
 export function markTopUpOnce(transactionId: string, userId: string): boolean {

@@ -10,6 +10,7 @@ process.env.GEMINI_API_KEY = 'test-key';
 process.env.GEMINI_CANDIDATES = '1';
 process.env.DEV_PURCHASES = 'true';
 process.env.REVENUECAT_WEBHOOK_AUTH = 'Bearer hook-secret';
+process.env.REVENUECAT_PUBLIC_KEY = ''; // no real lookups
 process.env.RATE_LIMIT_PER_MINUTE = '100';
 
 /** A photo-like test image: grey gradient with a dark ring and a bar. */

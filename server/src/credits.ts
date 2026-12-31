@@ -1,5 +1,5 @@
 import { config } from './config.js';
-import { users, type User } from './db.js';
+import { paidMonths, users, type User } from './db.js';
 import { PLANS, type PlanId } from './plans.js';
 
 /** Owner/tester account (TESTER_EMAILS / TESTER_USER_IDS): unlimited clean AI stencils, never charged. */
@@ -41,20 +41,56 @@ export function refundAi(u: User, from: ChargedFrom): User {
   return u;
 }
 
-/** Has this paid month not been handled yet? Each one starts when the store bills it, later than the last. */
-export const isNewPeriod = (u: User, start: number | null) => u.period_start === null || start === null || start > u.period_start;
+/** A paid month as the store describes it. `start` is when it was billed (ms), `tx` its transaction. */
+export type PaidMonth = { plan: PlanId; end: string | null; start?: number | null; tx?: string | null };
 
-/** New subscription or a renewal: monthly allowance resets (no rollover). Top-ups are untouched. */
-export function startPeriod(u: User, plan: PlanId, periodEnd: string | null, periodStart: number | null = null): User {
-  const n = PLANS[plan].monthlyStencils;
-  return users.update(u.id, { plan, credits_left: n, credits_total: n, period_end: periodEnd, period_start: periodStart ?? u.period_start });
+/** Whole seconds: RevenueCat's messages carry milliseconds, its API only seconds, for the same month. */
+const second = (ms: number | null | undefined) => (ms == null ? null : Math.floor(ms / 1000) * 1000);
+
+/** Has this paid month not been handled yet? Each one starts when the store bills it, later than the last. */
+export const isNewPeriod = (u: User, start: number | null | undefined) =>
+  u.period_start === null || start == null || second(start)! > second(u.period_start)!;
+
+/** Notes what is left of the month an account is about to leave, in case it turns up on another account. */
+function leavePeriod(u: User) {
+  if (u.plan && u.period_tx) paidMonths.save(u.period_tx, u.id, u.credits_left);
 }
 
-/** Plan change mid-period: keep what was used, move to the new allowance. */
-export function changePlan(u: User, plan: PlanId, periodEnd: string | null): User {
-  const used = Math.max(0, u.credits_total - u.credits_left);
-  const n = PLANS[plan].monthlyStencils;
-  return users.update(u.id, { plan, credits_total: n, credits_left: Math.max(0, n - used), period_end: periodEnd });
+/** New subscription or a renewal: monthly allowance resets (no rollover). Top-ups are untouched. */
+export function startPeriod(u: User, m: PaidMonth): User {
+  const n = PLANS[m.plan].monthlyStencils;
+  leavePeriod(u);
+  if (m.tx) paidMonths.save(m.tx, u.id, n);
+  return users.update(u.id, { plan: m.plan, credits_left: n, credits_total: n, period_end: m.end, period_start: second(m.start) ?? u.period_start, period_tx: m.tx ?? null });
+}
+
+/**
+ * RevenueCat says this account owns this running month. Gives it the plan, with the stencils that belong to that
+ * month: a full set if nobody has had them, or what is left of them if another account (or this one) had.
+ */
+export function holdPeriod(u: User, m: PaidMonth): User {
+  const seen = m.tx ? paidMonths.get(m.tx) : undefined;
+  if (m.tx && seen) {
+    if (u.plan && u.period_tx === m.tx) return users.update(u.id, { period_end: m.end });
+    const holder = seen.user_id === u.id ? undefined : users.get(seen.user_id);
+    if (holder?.period_tx === m.tx) endSubscription(holder); // notes what it had left
+    const left = paidMonths.get(m.tx)!.credits_left;
+    leavePeriod(u);
+    paidMonths.save(m.tx, u.id, left);
+    return users.update(u.id, {
+      plan: m.plan, credits_left: left, credits_total: PLANS[m.plan].monthlyStencils, period_end: m.end, period_start: second(m.start) ?? u.period_start, period_tx: m.tx,
+    });
+  }
+  // The month this account is already on, from before transactions were kept: note it, don't refill it.
+  const sameEnd = u.period_end === m.end || (!!u.period_end && !!m.end && Math.abs(Date.parse(u.period_end) - Date.parse(m.end)) < 2000);
+  const sameStart = m.start != null && u.period_start !== null && second(m.start) === second(u.period_start);
+  if (u.plan === m.plan && (sameEnd || sameStart)) {
+    if (m.tx) paidMonths.save(m.tx, u.id, u.credits_left);
+    return users.update(u.id, { period_end: m.end, period_tx: m.tx ?? u.period_tx });
+  }
+  // With no transaction to go by, only the date tells a new month from one already used.
+  if (!m.tx && !isNewPeriod(u, m.start)) return u;
+  return startPeriod(u, m);
 }
 
 /** Bought credits don't expire (App Store guideline 3.1.1): they outlive renewals and the plan itself. */
@@ -64,7 +100,8 @@ export function addTopUp(u: User, n: number): User {
 
 /** `periodStart`: the month that ended, so a late message about it can't start it again. */
 export function endSubscription(u: User, periodStart: number | null = null): User {
-  return users.update(u.id, { plan: null, credits_left: 0, credits_total: 0, period_end: null, period_start: periodStart ?? u.period_start });
+  leavePeriod(u);
+  return users.update(u.id, { plan: null, credits_left: 0, credits_total: 0, period_end: null, period_start: second(periodStart) ?? u.period_start, period_tx: null });
 }
 
 /** Shape the app expects (src/lib/types.ts Account). */

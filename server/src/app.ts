@@ -14,7 +14,7 @@ import { watermark } from './engine/watermark.js';
 import { PLANS, TOP_UP, type PlanId } from './plans.js';
 import { noAccountEmail, resetCodeEmail, setPasswordCodeEmail, signupCodeEmail } from './emails.js';
 import { mailConfigured, sendMail, type Mailer } from './mail.js';
-import { handleRevenueCatEvent, syncFromRevenueCat } from './revenuecat.js';
+import { checkOverdue, handleRevenueCatEvent, syncFromRevenueCat } from './revenuecat.js';
 import { storage, validLibraryId, validLibraryName } from './storage.js';
 
 type Env = { Variables: { user: User; startedAt?: number } };
@@ -289,7 +289,7 @@ export function createApp(deps: AppDeps = {}) {
   });
 
   // Called at every launch. The new token keeps anyone who uses the app signed in for good.
-  app.get('/v1/me', (c) => session(c, c.get('user')));
+  app.get('/v1/me', async (c) => session(c, await checkOverdue(c.get('user'))));
 
   app.patch('/v1/me', async (c) => {
     const body = await c.req.json<{ artistName?: string; studio?: string }>();
@@ -531,7 +531,7 @@ export function createApp(deps: AppDeps = {}) {
   });
 
   async function runStencilJob(startUser: User, read: { photo: Buffer; form: Record<string, string | File> }, cancelled: () => boolean, onCharged: (r: JobResult, undo: () => Promise<User>) => void): Promise<JobResult> {
-    let user = startUser;
+    let user = await checkOverdue(startUser);
     const now = Date.now();
     const hits = (recent.get(user.id) ?? []).filter((t) => now - t < 60_000);
     if (hits.length >= config.rateLimitPerMinute) return { status: 429, body: { error: 'Slow down a little and try again in a minute' } };
@@ -620,8 +620,12 @@ export function createApp(deps: AppDeps = {}) {
   });
 
   app.post('/v1/purchases/sync', async (c) => {
-    const user = await syncFromRevenueCat(c.get('user'));
-    return c.json({ account: publicAccount(user) });
+    try {
+      return c.json({ account: publicAccount(await syncFromRevenueCat(c.get('user'))) });
+    } catch (e) {
+      log('purchase check failed', { user: c.get('user').id, err: String(e) });
+      return c.json({ error: 'We couldn’t check your plan with the store just now. Wait a minute, then tap Restore purchases. You won’t be charged again.', code: 'store_check_failed' }, 503);
+    }
   });
 
   /** Simulated purchases for testing before store accounts exist. Off unless DEV_PURCHASES=true. */
@@ -632,7 +636,7 @@ export function createApp(deps: AppDeps = {}) {
     if (body.plan && PLANS[body.plan]) {
       const end = new Date();
       end.setMonth(end.getMonth() + 1);
-      user = startPeriod(user, body.plan, end.toISOString());
+      user = startPeriod(user, { plan: body.plan, end: end.toISOString() });
     }
     if (body.topUp) user = addTopUp(user, TOP_UP.stencils);
     return c.json({ account: publicAccount(user) });
@@ -644,7 +648,7 @@ export function createApp(deps: AppDeps = {}) {
       return c.json({ error: 'unauthorised' }, 401);
     }
     const { event } = await c.req.json<{ event: Parameters<typeof handleRevenueCatEvent>[0] }>();
-    const result = handleRevenueCatEvent(event);
+    const result = await handleRevenueCatEvent(event);
     log('revenuecat', { type: event.type, result });
     return c.json({ ok: true, result });
   });

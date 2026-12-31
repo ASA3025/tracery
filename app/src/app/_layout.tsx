@@ -12,6 +12,7 @@ import { useEffect } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { bootstrapSession } from '@/lib/auth';
+import { watchPurchases } from '@/lib/purchases';
 import { useStore } from '@/lib/store';
 import { startPendingJobs } from '@/lib/stencils';
 import { startLibrarySync } from '@/lib/sync';
@@ -39,6 +40,7 @@ export default function RootLayout() {
     if (hydrated) void bootstrapSession().finally(() => {
       startLibrarySync();
       startPendingJobs();
+      watchPurchases();
     });
   }, [hydrated]);
 

@@ -23,8 +23,11 @@ export const config = {
     judgeModel: env.GEMINI_JUDGE_MODEL ?? 'gemini-flash-lite-latest',
   },
   revenueCat: {
-    /** Secret API key (v1) used to re-read a subscriber after purchase. */
-    secretKey: env.REVENUECAT_SECRET_KEY ?? '',
+    /**
+     * Key used to ask RevenueCat who has paid. Reading works with the app's public key, which is in every
+     * copy of the app anyway (app/eas.json), so no secret has to be set up; a secret key wins if there is one.
+     */
+    readKey: env.REVENUECAT_SECRET_KEY || (env.REVENUECAT_PUBLIC_KEY ?? 'appl_lQWoDNsvgjrzRzyPlofBuOJyUeu'),
     /** Value RevenueCat sends in the Authorization header of webhooks. */
     webhookAuth: env.REVENUECAT_WEBHOOK_AUTH ?? '',
   },
