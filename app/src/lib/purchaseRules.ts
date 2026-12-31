@@ -6,7 +6,7 @@ type PlanIds = Pick<Plan, 'id' | 'productId'>[];
 /** The store's answer when it isn't a new purchase but may already be paid for. Names from RevenueCat's error codes. */
 export type BuyError = { userCancelled?: boolean | null; code?: string };
 const ALREADY_PAID = ['6', '7']; // PRODUCT_ALREADY_PURCHASED_ERROR, RECEIPT_ALREADY_IN_USE_ERROR
-const NO_ANSWER = ['10', '11', '16', '35']; // network, unexpected backend answer, unknown backend, offline
+const NO_ANSWER = ['10', '12', '16', '35']; // network, unexpected backend answer, unknown backend, offline
 
 /**
  * What to do when buying didn't go straight through. Apple's "You are currently subscribed" box can come back as
