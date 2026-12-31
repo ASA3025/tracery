@@ -19,6 +19,7 @@ type RcEvent = {
   purchased_at_ms?: number | null;
   expiration_at_ms?: number | null;
   transaction_id?: string;
+  original_transaction_id?: string;
   /** TRANSFER only: the accounts a subscription moved between. */
   transferred_from?: string[];
   transferred_to?: string[];
@@ -62,6 +63,25 @@ async function handleTransfer(e: RcEvent): Promise<'ok' | 'ignored'> {
 function handleUserEvent(e: RcEvent): 'ok' | 'duplicate' | 'ignored' {
   const user = findUser(e);
   if (!user) return 'ignored';
+  const result = applyEvent(user, e);
+  onePlanPerSubscription(user.id, e);
+  return result;
+}
+
+/**
+ * Someone with Pro on one account who upgrades while signed in to another has one subscription, so only the account
+ * with its newest month keeps a plan. Normally a TRANSFER message says so too; this doesn't rely on it.
+ */
+function onePlanPerSubscription(userId: string, e: RcEvent) {
+  const user = users.get(userId);
+  if (!user?.plan || !e.transaction_id || !e.original_transaction_id || user.period_tx !== e.transaction_id) return;
+  paidMonths.setSubscription(e.transaction_id, e.original_transaction_id);
+  for (const other of paidMonths.othersOn(e.original_transaction_id, user.id)) {
+    if ((other.period_start ?? 0) <= (user.period_start ?? 0)) endSubscription(other);
+  }
+}
+
+function applyEvent(user: User, e: RcEvent): 'ok' | 'duplicate' | 'ignored' {
   const plan = e.product_id ? planForProduct(e.product_id) : null;
   const start = e.purchased_at_ms ?? null;
   const tx = e.transaction_id ?? null;
